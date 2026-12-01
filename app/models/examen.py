@@ -6,6 +6,11 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 class Examen(db.Model):
     __tablename__ = "examenes"
+    __table_args__ = (
+        db.Index('idx_examenes_docente', 'docente_id'),
+        db.Index('idx_examenes_tipo', 'tipo_examen_id'),
+        db.Index('idx_examenes_contenido_json', 'contenido_json', postgresql_using='gin'),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
 
@@ -18,7 +23,8 @@ class Examen(db.Model):
     # ✅ Nombre interno (puede ser igual al título o un identificador)
     nombre = db.Column(
         db.String(200),
-        nullable=True
+        nullable=True,
+        server_default=db.text("'Examen sin nombre'")
     )
 
     descripcion = db.Column(db.Text)
@@ -65,6 +71,8 @@ class Examen(db.Model):
     )
 
     # Relaciones
+    # NOTA: la relación de preguntas se expone como 'preguntas_asignadas'
+    # (backref definido en Pregunta), NO como 'preguntas'.
     materia = db.relationship(
         "Materia",
         backref="examenes"
@@ -93,6 +101,9 @@ class Examen(db.Model):
 
 class ProgramacionExamen(db.Model):
     __tablename__ = 'programacion_examenes'
+    __table_args__ = (
+        db.Index('idx_prog_examenes_examen', 'examen_id'),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
 

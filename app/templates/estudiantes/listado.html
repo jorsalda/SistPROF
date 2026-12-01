@@ -134,46 +134,44 @@
 
     <!-- Tabla de estudiantes -->
     <div class="card shadow">
-        <div class="card-body">
+        <div class="card-body p-0">
             <div class="table-responsive">
-                <table class="table table-hover">
-                    <thead>
+                <table class="table table-hover mb-0">
+                    <thead class="bg-light">
                     <tr>
-                        <th>Nombre</th>
+                        <th class="ps-4">Nombre</th>
+                        <th>Segundo Nombre</th>
+                        <th>Apellido</th>
+                        <th>Segundo Apellido</th>
                         <th>Grado/Grupo</th>
                         <th>Sede</th>
                         <th>Teléfono</th>
                         <th>Acudiente</th>
                         <th>Estado</th>
-                        <th>Acciones</th>
+                        <th class="text-end pe-4">Acciones</th>
                     </tr>
                     </thead>
                     <tbody>
                     {% for estudiante in estudiantes %}
                     <tr>
-                        <td>
-                            <strong>{{ estudiante.apellido }}, {{ estudiante.nombre }}</strong>
-                        </td>
+                        <!-- ✅ 4 COLUMNAS DE NOMBRE CORREGIDAS -->
+                        <td class="ps-4 fw-semibold">{{ estudiante.nombre or '—' }}</td>
+                        <td class="text-muted">{{ estudiante.segundo_nombre or '—' }}</td>
+                        <td class="fw-semibold">{{ estudiante.apellido or '—' }}</td>
+                        <td class="text-muted">{{ estudiante.segundo_apellido or '—' }}</td>
 
                         <td>
                             {% if estudiante.grupo_rel %}
-                                <span class="badge bg-primary">
+                                <span class="badge bg-primary rounded-pill px-3">
                                     {{ estudiante.grupo_rel.grado }}{{ estudiante.grupo_rel.nombre }}
                                 </span>
                             {% else %}
-                                <span class="badge bg-secondary">
-                                    Sin grupo
-                                </span>
+                                <span class="badge bg-secondary rounded-pill px-3">Sin grupo</span>
                             {% endif %}
                         </td>
 
-                        <td>
-                            {{ estudiante.sede.nombre if estudiante.sede else 'N/A' }}
-                        </td>
-
-                        <td>
-                            {{ estudiante.telefono or 'N/A' }}
-                        </td>
+                        <td>{{ estudiante.sede.nombre if estudiante.sede else 'N/A' }}</td>
+                        <td>{{ estudiante.telefono or 'N/A' }}</td>
 
                         <td>
                             {{ estudiante.acudiente_principal.nombre if estudiante.acudiente_principal else 'N/A' }}
@@ -181,13 +179,13 @@
 
                         <td>
                             {% if estudiante.activo %}
-                            <span class="badge bg-success">Activo</span>
+                            <span class="badge bg-success rounded-pill px-3">Activo</span>
                             {% else %}
-                            <span class="badge bg-danger">Inactivo</span>
+                            <span class="badge bg-danger rounded-pill px-3">Inactivo</span>
                             {% endif %}
                         </td>
 
-                        <td>
+                        <td class="text-nowrap text-end pe-4">
                             <div class="btn-group" role="group">
                                 <a href="{{ url_for('estudiante.ver', id=estudiante.id) }}"
                                    class="btn btn-sm btn-outline-info"
@@ -246,7 +244,7 @@
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="7" class="text-center py-4">
+                        <td colspan="10" class="text-center py-4">
                             <i class="bi bi-inbox fs-1 text-muted d-block mb-2"></i>
                             <p class="text-muted mb-0">
                                 No hay estudiantes registrados en este colegio.

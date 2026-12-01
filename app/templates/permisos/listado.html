@@ -4,16 +4,16 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Listado de Permisos</title>
-    
+
     <!-- Bootstrap CSS -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
-    
+
     <style>
         body { padding: 20px; background-color: #f8f9fa; }
-        .header { 
-            background-color: #007bff; 
-            color: white; 
-            padding: 15px; 
+        .header {
+            background-color: #007bff;
+            color: white;
+            padding: 15px;
             border-radius: 5px;
             margin-bottom: 20px;
         }
@@ -41,14 +41,7 @@
             <a href="{{ url_for('docente.listar') }}" class="btn btn-primary">
                 👨‍🏫 Lista de Docentes
             </a>
-            
-            <!-- BOTÓN PARA NUEVO PERMISO -->
-            <a href="{{ url_for('permiso.nuevo') }}" class="btn btn-success">
-                ➕ Nuevo Permiso
-            </a>
         </div>
-        
-
     </div>
 
     <!-- ESTADÍSTICAS -->
@@ -76,7 +69,7 @@
     <!-- TABLA DE PERMISOS -->
     <div class="table-container">
         <div class="table-responsive">
-            <table class="table table-hover">
+            <table class="table table-hover align-middle">
                 <thead class="table-dark">
                     <tr>
                         <th>Docente</th>
@@ -118,15 +111,30 @@
                         <td>{{ permiso.observacion or "-" }}</td>
 
                         <td>
-                            <a href="{{ url_for('permiso.editar', id=permiso.id) }}" 
-                               class="btn btn-sm btn-warning">✏️ Editar</a>
+                            <!-- BOTÓN VER PLANILLA (Ojito) -->
+                            <a href="{{ url_for('permiso.ver_planilla_admin', id=permiso.id) }}"
+                               target="_blank"
+                               class="btn btn-sm btn-outline-secondary me-1" title="Ver Permiso">
+                                <i class="bi bi-eye"></i> Ver
+                            </a>
+
+                            <!-- BOTÓN IMPRIMIR / PDF -->
+                            <a href="{{ url_for('permiso.imprimir_pdf_admin', id=permiso.id) }}"
+                               target="_blank"
+                               class="btn btn-sm btn-outline-primary me-1" title="Imprimir">
+                                <i class="bi bi-printer"></i> PDF
+                            </a>
+
+                            <!-- BOTÓN EDITAR -->
+                            <a href="{{ url_for('permiso.editar', id=permiso.id) }}"
+                               class="btn btn-sm btn-warning" title="Editar">✏️</a>
+
+                            <!-- BOTÓN ELIMINAR -->
                             <form action="{{ url_for('permiso.eliminar', id=permiso.id) }}"
                                   method="post" style="display:inline;">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
-                                <button type="submit" class="btn btn-sm btn-danger" 
-                                        onclick="return confirm('¿Eliminar este permiso?')">
-                                    🗑️ Eliminar
-                                </button>
+                                <button type="submit" class="btn btn-sm btn-danger"
+                                        onclick="return confirm('¿Eliminar este permiso?')" title="Eliminar">🗑️</button>
                             </form>
                         </td>
                     </tr>
@@ -139,17 +147,6 @@
                     {% endfor %}
                 </tbody>
             </table>
-        </div>
-    </div>
-
-    <!-- BOTONES INFERIORES -->
-    <div class="mt-4 d-flex justify-content-between">
-
-        
-        <div>
-            <a href="{{ url_for('permiso.nuevo') }}" class="btn btn-success">
-                ➕ Agregar Otro Permiso
-            </a>
         </div>
     </div>
 

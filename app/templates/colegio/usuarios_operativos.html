@@ -1,4 +1,4 @@
-{% extends layout %}
+{% extends layout|default("colegio/colegio_base.html") %}
 
 {% block title %}Usuarios Operativos | SistPROF{% endblock %}
 
@@ -154,14 +154,19 @@
     </div>
 
     <!-- Tabla -->
-    <div class="card border-0 shadow-sm">
-        <div class="card-body p-0">
-            {% if usuarios %}
+<!-- TABLA DE USUARIOS OPERATIVOS CON 4 COLUMNAS DE NOMBRE -->
+<div class="card border-0 shadow-sm rounded-3">
+    <div class="card-body p-0">
+        {% if usuarios %}
             <div class="table-responsive">
                 <table class="table table-hover align-middle mb-0">
+                    <!-- ✅ ENCABEZADO CON 4 COLUMNAS INDIVIDUALES -->
                     <thead class="table-light">
                         <tr>
                             <th class="ps-3">Nombre</th>
+                            <th>Segundo Nombre</th>
+                            <th>Apellido</th>
+                            <th>Segundo Apellido</th>
                             <th>Rol</th>
                             <th>Email</th>
                             <th>Sede</th>
@@ -169,26 +174,32 @@
                             <th class="text-end pe-3">Acciones</th>
                         </tr>
                     </thead>
+
+                    <!-- ✅ CUERPO CON CAMPOS SEPARADOS EN LUGAR DE CONCATENACIÓN -->
                     <tbody>
                         {% for u in usuarios %}
                         <tr>
-                            <td class="ps-3">
-                                <div class="fw-semibold">{{ u.nombre }} {{ u.apellido or '' }}</div>
-                            </td>
+                            <td class="ps-3 fw-semibold">{{ u.nombre or '—' }}</td>
+                            <td class="text-muted">{{ u.segundo_nombre or '—' }}</td>
+                            <td class="fw-semibold">{{ u.apellido or '—' }}</td>
+                            <td class="text-muted">{{ u.segundo_apellido or '—' }}</td>
+
                             <td>
                                 {% if u.rol == 'secretaria' %}
-                                    <span class="badge bg-primary">Secretaria</span>
+                                    <span class="badge bg-primary rounded-pill px-3">Secretaria</span>
                                 {% elif u.rol == 'portero' %}
-                                    <span class="badge bg-success">Portero</span>
+                                    <span class="badge bg-success rounded-pill px-3">Portero</span>
                                 {% elif u.rol == 'profesional_piar' %}
-                                    <span class="badge bg-info text-dark">Profesional PIAR</span>
+                                    <span class="badge bg-info text-dark rounded-pill px-3">Profesional PIAR</span>
                                 {% elif u.rol == 'psicologo' %}
-                                    <span class="badge bg-warning text-dark">Psicólogo</span>
+                                    <span class="badge bg-warning text-dark rounded-pill px-3">Psicólogo</span>
                                 {% else %}
-                                    <span class="badge bg-secondary">{{ u.rol }}</span>
+                                    <span class="badge bg-secondary rounded-pill px-3">{{ u.rol }}</span>
                                 {% endif %}
                             </td>
-                            <td><small class="text-muted">{{ u.email }}</small></td>
+
+                            <td><small class="text-muted">{{ u.email or '—' }}</small></td>
+
                             <td>
                                 {% if u.sede %}
                                     {{ u.sede.nombre }}
@@ -196,13 +207,15 @@
                                     <span class="text-muted">—</span>
                                 {% endif %}
                             </td>
+
                             <td>
                                 {% if u.is_active %}
-                                    <span class="badge bg-success">Activo</span>
+                                    <span class="badge bg-success rounded-pill px-3">Activo</span>
                                 {% else %}
-                                    <span class="badge bg-secondary">Inactivo</span>
+                                    <span class="badge bg-secondary rounded-pill px-3">Inactivo</span>
                                 {% endif %}
                             </td>
+
                             <td class="text-end pe-3">
                                 {% set puede_editar = current_user.es_admin_colegio
                                     or (u.rol == 'secretaria' and tiene_permiso('secretaria.editar_docentes'))
@@ -212,22 +225,22 @@
 
                                 {% if puede_editar %}
                                 <a href="{{ url_for('colegio.editar_usuario_operativo_ruta', usuario_id=u.id) }}"
-                                   class="btn btn-sm btn-outline-primary" title="Editar">
+                                   class="btn btn-sm btn-outline-primary me-1" title="Editar">
                                     <i class="bi bi-pencil"></i>
                                 </a>
                                 {% endif %}
 
-                                <!-- 👇 CORRECCIÓN: Permitimos a psicólogos y profesionales PIAR tener el botón de permisos -->
                                 {% if u.rol in ['secretaria', 'psicologo', 'profesional_piar'] and current_user.es_admin_colegio %}
                                 <a href="{{ url_for('colegio.editar_permisos_usuario_ruta', usuario_id=u.id) }}"
-                                   class="btn btn-sm btn-outline-info" title="Permisos">
+                                   class="btn btn-sm btn-outline-info me-1" title="Permisos">
                                     <i class="bi bi-shield-lock"></i>
                                 </a>
                                 {% endif %}
 
                                 {% if puede_editar %}
                                 <form method="post"
-                                      action="{{ url_for('colegio.cambiar_estado_usuario_operativo_ruta', usuario_id=u.id) }}"
+
+                                      action="{{ url_for('colegio.cambiar_estado_usuario_operativo', usuario_id=u.id) }}"
                                       class="d-inline">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <button type="submit"
@@ -237,21 +250,33 @@
                                     </button>
                                 </form>
                                 {% endif %}
+
+                                {% if current_user.es_admin_colegio and u.id != current_user.id %}
+                                <form method="post"
+                                      action="{{ url_for('colegio.eliminar_usuario_operativo_ruta', usuario_id=u.id) }}"
+                                      class="d-inline"
+                                      onsubmit="return confirm('¿Eliminar a {{ u.nombre }} {{ u.apellido }}?');">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm btn-outline-danger" title="Eliminar">
+                                        <i class="bi bi-trash"></i>
+                                    </button>
+                                </form>
+                                {% endif %}
                             </td>
                         </tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
-            {% else %}
+        {% else %}
             <div class="text-center py-5 text-muted">
                 <i class="bi bi-inbox fs-1"></i>
                 <p class="mt-2 mb-0">No hay usuarios operativos registrados aún.</p>
                 <p class="small">Crea el primero con los botones de arriba.</p>
             </div>
-            {% endif %}
-        </div>
+        {% endif %}
     </div>
+</div>
 
 </div>
 

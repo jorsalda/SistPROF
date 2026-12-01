@@ -7,11 +7,12 @@ from datetime import datetime
 from werkzeug.security import generate_password_hash
 import json
 import re
-import os  # ✅ NUEVO
-import uuid  # ✅ NUEVO
-from werkzeug.utils import secure_filename  # ✅ NUEVO
-from sqlalchemy import or_, text  # ✅ IMPORTANTE: text para SQL crudo
+import os
+import uuid
+from werkzeug.utils import secure_filename
+from sqlalchemy import or_, text
 from sqlalchemy import func, desc
+
 # Imports de Modelos Existentes
 from app.models.pregunta import Pregunta
 from app.models.materia import Materia
@@ -34,9 +35,21 @@ from app.models.periodo_academico import PeriodoAcademico
 from app.models.configuracion_periodo import ConfiguracionPeriodo
 from app.models.nota_componente import NotaComponenteEstudiante
 from app.services.ia_service import generar_analisis_pedagogico, logger
-from app.models.colegio import Colegio  # ✅ IMPORTANTE: Colegio para la configuración
+from app.models.colegio import Colegio
+
+# ✅ NUEVOS IMPORTS PARA EL OBSERVADOR Y ALERTAS
+from app.models.alerta import Alerta
+from app.models.novedad import Novedad, TipoNovedad, TipoGravedad
+
 import uuid
 from supabase import create_client, Client
+from flask import make_response
+from weasyprint import HTML
+from io import BytesIO
+from flask import send_file
+from weasyprint import HTML
+# ✅ BLUEPRINT DEFINIDO DESPUÉS DE TODOS LOS IMPORTS
+docente_bp = Blueprint("docente", __name__, url_prefix="/docentes")
 # ✅ BLUEPRINT DEFINIDO DESPUÉS DE TODOS LOS IMPORTS
 docente_bp = Blueprint("docente", __name__, url_prefix="/docentes")
 
@@ -222,7 +235,6 @@ def mis_permisos():
     return render_template("docentes/permisos.html", permisos=permisos_lista, docente=docente,
                            hoy=datetime.now().date())
 
-
 @docente_bp.route("/mis-permisos/nuevo", methods=["GET", "POST"])
 @login_required
 def nuevo_permiso_docente():
@@ -235,19 +247,55 @@ def nuevo_permiso_docente():
 
     if request.method == "POST":
         try:
-            fecha_inicio = request.form.get("fecha_inicio")
-            fecha_fin = request.form.get("fecha_fin")
-            tipo = request.form.get("tipo")
+            fecha_inicio_str = request.form.get("fecha_inicio")
+            fecha_fin_str = request.form.get("fecha_fin")
             observacion = request.form.get("observacion", "").strip()
 
-            if not fecha_inicio or not fecha_fin or not tipo:
-                flash("Todos los campos son obligatorios", "danger")
+            total_dias = request.form.get("total_dias")
+            total_horas = request.form.get("total_horas")
+            hora_inicio_str = request.form.get("hora_inicio")
+            hora_fin_str = request.form.get("hora_fin")
+            fecha_solicitud_str = request.form.get("fecha_solicitud")
+
+            # LÓGICA DE NEGOCIO: Puede ser por días o por horas
+            if not fecha_inicio_str and not hora_inicio_str:
+                flash("Debes registrar al menos un día o una hora para el permiso.", "danger")
                 return redirect(url_for("docente.nuevo_permiso_docente"))
 
+            # Si no hay fechas, usamos la fecha de hoy por defecto
+            hoy = datetime.now().date()
+            if fecha_inicio_str:
+                fecha_inicio = datetime.strptime(fecha_inicio_str, '%Y-%m-%d').date()
+            else:
+                fecha_inicio = hoy
+
+            if fecha_fin_str:
+                fecha_fin = datetime.strptime(fecha_fin_str, '%Y-%m-%d').date()
+            else:
+                fecha_fin = fecha_inicio  # Si es por horas, inicio y fin son el mismo día
+
+            # Horas
+            hora_inicio = datetime.strptime(hora_inicio_str, '%H:%M').time() if hora_inicio_str else None
+            hora_fin = datetime.strptime(hora_fin_str, '%H:%M').time() if hora_fin_str else None
+
+            fecha_solicitud = datetime.strptime(fecha_solicitud_str, '%Y-%m-%d').date() if fecha_solicitud_str else hoy
+
+            if not total_dias:
+                total_dias = (fecha_fin - fecha_inicio).days + 1
+
             permiso = Permiso(
-                docente_id=docente.id, fecha_inicio=fecha_inicio, fecha_fin=fecha_fin,
-                tipo=tipo, observacion=observacion if observacion else None,
-                colegio_id=docente.colegio_id, estado='pendiente'
+                docente_id=docente.id,
+                fecha_inicio=fecha_inicio,
+                fecha_fin=fecha_fin,
+                tipo='personal',
+                observacion=observacion if observacion else None,
+                colegio_id=docente.colegio_id,
+                estado='pendiente',
+                total_dias=int(total_dias) if total_dias else 1,
+                total_horas=float(total_horas) if total_horas else None,
+                hora_inicio=hora_inicio,
+                hora_fin=hora_fin,
+                fecha_solicitud=fecha_solicitud
             )
             db.session.add(permiso)
             db.session.commit()
@@ -255,9 +303,17 @@ def nuevo_permiso_docente():
             return redirect(url_for("docente.mis_permisos"))
         except Exception as e:
             db.session.rollback()
-            flash(f"Error: {str(e)}", "danger")
-    return render_template("docentes/nuevo_permiso.html", docente=docente)
+            flash(f"Error al guardar: {str(e)}", "danger")
+            return redirect(url_for("docente.nuevo_permiso_docente"))
 
+    # ✅ NUEVO: Buscamos al Administrador del Colegio (Rector) para la firma
+    from app.models.usuario import Usuario
+    rector = Usuario.query.filter_by(
+        colegio_id=docente.colegio_id,
+        rol='admin_colegio'
+    ).first()
+
+    return render_template("docentes/nuevo_permiso.html", docente=docente, rector=rector)
 
 @docente_bp.route("/mis-permisos/eliminar/<int:permiso_id>", methods=["POST"])
 @login_required
@@ -401,21 +457,29 @@ def nuevo():
 def editar(id):
     docente = Docente.query.filter_by(id=id, colegio_id=current_user.colegio_id).first_or_404()
     sedes = Sede.query.filter_by(colegio_id=current_user.colegio_id, activo=True).order_by(Sede.nombre).all()
+
     if request.method == "POST":
+        # ✅ CAPTURA SEGURA DE LOS 4 CAMPOS
         nombre = request.form.get("nombre", "").strip()
+        segundo_nombre = request.form.get("segundo_nombre", "").strip() or None
         apellido = request.form.get("apellido", "").strip()
+        segundo_apellido = request.form.get("segundo_apellido", "").strip() or None
+
         documento = request.form.get("documento", "").strip()
         email = request.form.get("email", "").strip().lower()
         telefono = request.form.get("telefono", "").strip()
         sede_id = request.form.get("sede_id", "").strip()
         activo = request.form.get("activo") == "on"
 
+        # Validaciones (sin cambios)
         if not nombre or not apellido or not email:
             flash("Nombre, apellido y email son requeridos", "danger")
             return redirect(url_for("docente.editar", id=id))
+
         if Usuario.query.filter(Usuario.email == email, Usuario.id != docente.usuario_id).first():
             flash("El correo ya está registrado por otro usuario", "danger")
             return redirect(url_for("docente.editar", id=id))
+
         if documento and Docente.query.filter(Docente.documento == documento,
                                               Docente.colegio_id == current_user.colegio_id,
                                               Docente.id != id).first():
@@ -423,24 +487,40 @@ def editar(id):
             return redirect(url_for("docente.editar", id=id))
 
         try:
+            # ✅ ACTUALIZAR MODELO DOCENTE
             docente.nombre = nombre
+            docente.segundo_nombre = segundo_nombre
             docente.apellido = apellido
+            docente.segundo_apellido = segundo_apellido
             docente.documento = documento if documento else None
             docente.telefono = telefono if telefono else None
             docente.email = email
             docente.sede_id = int(sede_id) if sede_id else None
             docente.activo = activo
+
+            # ✅ ACTUALIZAR MODELO USUARIO ASOCIADO CON FLUSH EXPLÍCITO
             if docente.usuario:
-                docente.usuario.nombre = nombre
-                docente.usuario.apellido = apellido
-                docente.usuario.email = email
-                docente.usuario.sede_id = int(sede_id) if sede_id else None
+                u = docente.usuario
+                u.nombre = nombre
+                u.segundo_nombre = segundo_nombre
+                u.apellido = apellido
+                u.segundo_apellido = segundo_apellido
+                u.email = email
+                u.sede_id = int(sede_id) if sede_id else None
+
+                # Forzar escritura en BD antes del commit final
+                db.session.flush()
+
             db.session.commit()
-            flash(f"✅ Docente '{nombre} {apellido}' actualizado", "success")
+            flash(f"✅ Docente '{nombre} {apellido}' actualizado correctamente", "success")
             return redirect(url_for("docente.listar"))
+
         except Exception as e:
             db.session.rollback()
+            print(f"❌ ERROR AL EDITAR DOCENTE: {str(e)}")
             flash(f"Error al actualizar: {str(e)}", "danger")
+            return redirect(url_for("docente.editar", id=id))
+
     return render_template("docentes/formulario.html", docente=docente, titulo="Editar Docente", sedes=sedes)
 
 
@@ -1482,12 +1562,186 @@ def ver_planilla(grupo_id, materia_id):
 # ==========================================================
 # OBSERVADOR Y CITACIONES
 # ==========================================================
-@docente_bp.route("/observador")
+@docente_bp.route("/observador", methods=["GET", "POST"])
 @login_required
 def observador():
     if current_user.rol != 'docente':
         abort(403)
-    return render_template("docentes/observador.html")
+
+    docente = Docente.query.filter_by(usuario_id=current_user.id).first()
+    if not docente:
+        flash("No se encontró perfil de docente.", "danger")
+        return redirect(url_for("docente.dashboard"))
+
+    colegio = Colegio.query.get(docente.colegio_id)
+
+    # Traer TODOS los grupos y estudiantes del colegio
+    grupos = Grupo.query.filter_by(colegio_id=docente.colegio_id, activo=True).order_by(Grupo.grado, Grupo.nombre).all()
+
+    # ✅ CORRECCIÓN: Concatenar grado + nombre para obtener "11° 1" en lugar de solo "11°"
+    mapa_grupos = {g.id: f"{g.grado} {g.nombre}".strip() for g in grupos}
+
+    # Consultar estudiantes SIN joinedload (porque grupo es columna, no relación)
+    estudiantes = Estudiante.query.filter_by(
+        colegio_id=docente.colegio_id,
+        activo=True
+    ).order_by(Estudiante.apellido, Estudiante.nombre).all()
+
+    # ✅ PRE-PROCESAR EL NOMBRE DEL GRADO PARA CADA ESTUDIANTE
+    for e in estudiantes:
+        id_grupo = None
+
+        if hasattr(e, 'grupo_id') and e.grupo_id is not None:
+            id_grupo = e.grupo_id
+        elif hasattr(e, 'grupo') and isinstance(e.grupo, int):
+            id_grupo = e.grupo
+        elif hasattr(e, 'grupo') and hasattr(e.grupo, 'id'):
+            id_grupo = e.grupo.id
+
+        if id_grupo and id_grupo in mapa_grupos:
+            e.nombre_grupo_display = mapa_grupos[id_grupo]
+        else:
+            e.nombre_grupo_display = "Sin Grado"
+
+    if request.method == "POST":
+        try:
+            estudiante_id = request.form.get("estudiante_id", type=int)
+            tipo_novedad_str = request.form.get("tipo_novedad")
+            gravedad_str = request.form.get("gravedad")
+            articulo_manual = request.form.get("articulo_manual", "").strip()
+            cel = request.form.get("cel", "").strip()
+            informe = request.form.get("informe", "").strip()
+            version_estudiante = request.form.get("version_estudiante", "").strip()
+            acciones = request.form.get("acciones_pedagogicas", "").strip()
+
+            fecha_form = request.form.get("fecha_observacion")
+            fecha_obj = datetime.strptime(fecha_form, '%Y-%m-%d').date() if fecha_form else datetime.now().date()
+
+            if not estudiante_id or not tipo_novedad_str or not gravedad_str or not informe:
+                flash("Faltan campos obligatorios.", "danger")
+                return redirect(url_for("docente.observador"))
+
+            # Concatenar todo en el informe
+            informe_completo = f"CEL: {cel}\nARTÍCULO MANUAL: {articulo_manual}\n\nSITUACIÓN:\n{informe}\n\nVERSIÓN DEL ESTUDIANTE:\n{version_estudiante}\n\nACCIONES PEDAGÓGICAS:\n{acciones}"
+
+            nueva_novedad = Novedad(
+                estudiante_id=estudiante_id,
+                tipo_novedad=TipoNovedad[tipo_novedad_str],
+                gravedad=TipoGravedad[gravedad_str],
+                informe=informe_completo,
+                fecha=fecha_obj,
+                registrada_por=current_user.id
+            )
+            db.session.add(nueva_novedad)
+            db.session.flush()  # Para obtener el ID antes del commit
+
+            # Lógica de Alerta (Ligada al docente)
+            if gravedad_str == 'TIPO_3':
+                alerta_existente = Alerta.query.filter_by(estudiante_id=estudiante_id, activa=True).first()
+                if not alerta_existente:
+                    nueva_alerta = Alerta(
+                        estudiante_id=estudiante_id,
+                        tipo="CONVIVENCIAL",
+                        descripcion=f"Alerta generada por falta Tipo 3: {informe[:100]}...",
+                        activa=True,
+                        atendida=False,
+                        atendida_por=current_user.id
+                    )
+                    db.session.add(nueva_alerta)
+                else:
+                    alerta_existente.atendida_por = current_user.id
+
+            # ✅ ALERTA AUTOMÁTICA A SECRETARÍA PARA IMPRESIÓN (Incluye Tipo 1, 2 y 3)
+            if gravedad_str in ['TIPO_1', 'TIPO_2', 'TIPO_3']:
+                estudiante_ref = Estudiante.query.get(estudiante_id)
+
+                descripcion_alerta = (
+                    f"ID_NOVEDAD:{nueva_novedad.id} | "
+                    f"Imprimir observador de: {estudiante_ref.apellido}, {estudiante_ref.nombre} | "
+                    f"Fecha: {fecha_obj.strftime('%d/%m/%Y')} | "
+                    f"Gravedad: {gravedad_str}"
+                )
+
+                # ✅ CREAMOS SIEMPRE UNA NUEVA ALERTA PARA CADA NOVEDAD REGISTRADA
+                alerta_impresion = Alerta(
+                    estudiante_id=estudiante_id,
+                    tipo="IMPRESION_OBSERVADOR",
+                    descripcion=descripcion_alerta,
+                    activa=True,
+                    atendida=False
+                )
+                db.session.add(alerta_impresion)
+
+            db.session.commit()
+            flash("✅ Observación registrada exitosamente.", "success")
+            return redirect(url_for("docente.observador"))
+
+        except Exception as e:
+            db.session.rollback()
+            print(f"ERROR EN DB: {str(e)}")
+            flash(f"Error al registrar novedad: {str(e)}", "danger")
+            return redirect(url_for("docente.observador"))
+
+    # Mostrar novedades recientes y AGRUPARLAS por estudiante
+    novedades_raw = Novedad.query.join(Estudiante).filter(
+        Estudiante.colegio_id == docente.colegio_id
+    ).order_by(Novedad.fecha.desc()).all()
+
+    novedades_agrupadas = {}
+    for nov in novedades_raw:
+        est_id = nov.estudiante.id
+        if est_id not in novedades_agrupadas:
+            novedades_agrupadas[est_id] = {
+                'estudiante': nov.estudiante,
+                'novedades': []
+            }
+        novedades_agrupadas[est_id]['novedades'].append(nov)
+
+    lista_agrupada = list(novedades_agrupadas.values())
+
+    alertas_activas = Alerta.query.join(Estudiante).filter(
+        Estudiante.colegio_id == docente.colegio_id,
+        Alerta.activa == True,
+        Alerta.atendida == False,
+        Alerta.atendida_por == current_user.id
+    ).all()
+
+    return render_template(
+        "docentes/observador.html",
+        colegio=colegio,
+        docente=docente,
+        grupos=grupos,
+        estudiantes=estudiantes,
+        novedades_agrupadas=lista_agrupada,
+        alertas_activas=alertas_activas,
+        tipos_novedad=[t.value for t in TipoNovedad],
+        tipos_gravedad=[g.value for g in TipoGravedad]
+    )
+
+@docente_bp.route("/alerta/<int:alerta_id>/resolver", methods=["POST"])
+@login_required
+def resolver_alerta(alerta_id):
+    if current_user.rol != 'docente':
+        abort(403)
+
+    alerta = Alerta.query.get_or_404(alerta_id)
+
+    # Validar que la alerta esté asignada a este docente
+    if alerta.atendida_por != current_user.id:
+        flash("No tienes permiso para resolver esta alerta.", "danger")
+        return redirect(url_for("docente.observador"))
+
+    try:
+        alerta.atendida = True
+        alerta.activa = False
+        alerta.fecha_atencion = datetime.now()
+        db.session.commit()
+        flash("✅ Alerta marcada como resuelta.", "success")
+    except Exception as e:
+        db.session.rollback()
+        flash(f"Error: {str(e)}", "danger")
+
+    return redirect(url_for("docente.observador"))
 
 
 @docente_bp.route("/citaciones")
@@ -1498,24 +1752,56 @@ def citaciones():
     return render_template("docentes/citaciones.html")
 
 
+
+
 from flask import send_file
 
 
 @docente_bp.route("/mis-permisos/imprimir/<int:id>")
 @login_required
 def imprimir_permiso_docente(id):
-    from app.models.permiso import Permiso
-    from app.utils.pdf_generator import generar_pdf_permiso
+    permiso = Permiso.query.get_or_404(id)
 
-    permiso = Permiso.query.filter_by(id=id, colegio_id=current_user.colegio_id).first_or_404()
-    pdf_buffer = generar_pdf_permiso(permiso)
+    # Si no hay docente asociado, redirigir
+    if not permiso.docente:
+        flash("Error: No se encontraron datos del docente.", "danger")
+        return redirect(url_for('docente.mis_permisos'))
 
-    return send_file(
-        pdf_buffer,
-        mimetype='application/pdf',
-        as_attachment=False,
-        download_name=f'permiso_{permiso.id}.pdf'
+    d = permiso.docente
+
+    # Construir nombres seguros (evita "None" a toda costa)
+    sol_nombre = d.nombre or ""
+    sol_seg_nom = d.segundo_nombre or ""
+    sol_apellido = d.apellido or ""
+    sol_seg_ape = d.segundo_apellido or ""
+    sol_doc = d.documento or ""
+
+    # Nombre completo para la firma
+    firma_sol = f"{sol_nombre} {sol_seg_nom} {sol_apellido} {sol_seg_ape}".strip()
+
+    # Datos del rector/admin actual
+    u = current_user
+    rect_nom = u.nombre or ""
+    rect_seg_nom = getattr(u, 'segundo_nombre', None) or ""
+    rect_ape = u.apellido or ""
+    rect_seg_ape = getattr(u, 'segundo_apellido', None) or ""
+    firma_rect = f"{rect_nom} {rect_seg_nom} {rect_ape} {rect_seg_ape}".strip() or "Rector (a)"
+
+    return render_template(
+        "docentes/planilla_permiso_pdf.html",
+        permiso=permiso,
+        # Pasar variables simples y limpias
+        sol_nombre=sol_nombre,
+        sol_seg_nom=sol_seg_nom,
+        sol_apellido=sol_apellido,
+        sol_seg_ape=sol_seg_ape,
+        sol_doc=sol_doc,
+        firma_sol=firma_sol,
+        firma_rect=firma_rect,
+        now=datetime.now()
     )
+
+
 # ============================================================
 # EDITAR COMPETENCIA (Actualización de competencia madre e hijos)
 # ============================================================
@@ -2105,3 +2391,143 @@ def api_eliminar_pregunta(pregunta_id):
     except Exception as e:
         db.session.rollback()
         return jsonify({"success": False, "error": str(e)}), 500
+
+
+from weasyprint import HTML
+from flask import make_response
+
+
+@docente_bp.route("/observador/imprimir-pdf/<int:estudiante_id>")
+@login_required
+def observador_pdf(estudiante_id):
+    """Genera PDF oficial del observador usando WeasyPrint"""
+    if current_user.rol not in ['docente', 'secretaria', 'coordinador', 'admin_colegio']:
+        abort(403)
+
+    estudiante = Estudiante.query.get_or_404(estudiante_id)
+    if estudiante.colegio_id != current_user.colegio_id:
+        abort(403)
+
+    novedad_ref_id = request.args.get('novedad_id', type=int)
+    if novedad_ref_id:
+        novedad_ref = Novedad.query.get(novedad_ref_id)
+    else:
+        novedad_ref = Novedad.query.filter_by(
+            estudiante_id=estudiante_id
+        ).order_by(Novedad.fecha.desc()).first()
+
+    if current_user.rol == 'docente':
+        docente = Docente.query.filter_by(usuario_id=current_user.id).first()
+    else:
+        docente = None
+        if novedad_ref and novedad_ref.registrada_por:
+            docente = Docente.query.filter_by(
+                usuario_id=novedad_ref.registrada_por
+            ).first()
+            if not docente:
+                docente = Usuario.query.get(novedad_ref.registrada_por)
+
+    colegio = Colegio.query.get(estudiante.colegio_id)
+
+    # 3. ✅ CORRECCIÓN GRADO: priorizar la relación grupo_rel
+    grado_nombre = "Sin Grado"
+
+    # Opción A: relationship grupo_rel
+    grupo_obj = getattr(estudiante, 'grupo_rel', None)
+    # Opción B: fallback por grupo_id
+    if not grupo_obj and getattr(estudiante, 'grupo_id', None):
+        grupo_obj = Grupo.query.get(estudiante.grupo_id)
+
+    if grupo_obj:
+        partes_grado = [
+            getattr(grupo_obj, 'grado', None),
+            getattr(grupo_obj, 'nombre', None)
+        ]
+        grado_nombre = " ".join([p for p in partes_grado if p]).strip() or "Sin Grado"
+    # Opción C: último fallback vía relación
+    elif getattr(estudiante, 'grupo_rel', None) and estudiante.grupo_rel.nombre:
+        grado_nombre = estudiante.grupo_rel.nombre.strip()
+
+    # 4. Buscar novedad específica o última
+    novedad_id = request.args.get('novedad_id', type=int)
+    if novedad_id:
+        ultima_novedad = Novedad.query.get(novedad_id)
+    else:
+        ultima_novedad = Novedad.query.filter_by(
+            estudiante_id=estudiante_id
+        ).order_by(Novedad.fecha.desc()).first()
+
+    # Objeto dummy por seguridad
+    novedad_obj = ultima_novedad if ultima_novedad else type('obj', (object,), {
+        'fecha': datetime.now(), 'gravedad': type('val', (object,), {'value': ''})(),
+        'tipo_novedad': type('val', (object,), {'value': ''})(), 'descargo': None
+    })()
+
+    # 5. ✅ EXTRACCIÓN DE TEXTO INFALIBLE
+    informe_texto = ultima_novedad.informe if ultima_novedad else ""
+    situacion = acciones = cel = articulo = version_estudiante = ""
+
+    if ultima_novedad and informe_texto:
+        import re
+        import unicodedata
+        texto_orig = unicodedata.normalize(
+            'NFC', informe_texto.replace('\r\n', '\n').replace('\r', '\n')
+        )
+        texto_lower = texto_orig.lower()
+
+        def buscar_y_extraer(marcador_busqueda, marcadores_corte):
+            idx_start_lower = texto_lower.find(marcador_busqueda.lower())
+            if idx_start_lower == -1:
+                return ""
+
+            start_pos = idx_start_lower + len(marcador_busqueda)
+            end_pos = len(texto_orig)
+
+            for corte in marcadores_corte:
+                idx_corte = texto_lower.find(corte.lower(), idx_start_lower + 1)
+                if idx_corte != -1 and idx_corte < end_pos:
+                    end_pos = idx_corte
+
+            raw_content = texto_orig[start_pos:end_pos]
+            clean_content = re.sub(r'\n\s*\n', '\n', raw_content).strip()
+            return clean_content
+
+        cortes_comunes = ["CEL:", "ARTÍCULO MANUAL:", "SITUACIÓN:",
+                          "VERSIÓN DEL ESTUDIANTE:", "VERSION DEL ESTUDIANTE:",
+                          "DESCARGO:", "ACCIONES PEDAGÓGICAS:", "ACCIONES:"]
+
+        cel = buscar_y_extraer("CEL:", cortes_comunes)
+        articulo = buscar_y_extraer("ARTÍCULO MANUAL:", cortes_comunes)
+        situacion = buscar_y_extraer("SITUACIÓN:", cortes_comunes)
+
+        version_estudiante = buscar_y_extraer("VERSIÓN DEL ESTUDIANTE:", cortes_comunes)
+        if not version_estudiante:
+            version_estudiante = buscar_y_extraer("VERSION DEL ESTUDIANTE:", cortes_comunes)
+        if not version_estudiante:
+            version_estudiante = buscar_y_extraer("DESCARGO:", cortes_comunes)
+
+        acciones = buscar_y_extraer("ACCIONES PEDAGÓGICAS:", cortes_comunes)
+        if not acciones:
+            acciones = buscar_y_extraer("ACCIONES:", cortes_comunes)
+
+    # 6. Renderizar
+    html_content = render_template(
+        "pdf/observacion_pdf.html",
+        estudiante=estudiante,
+        docente=docente,
+        colegio=colegio,
+        grado_nombre=grado_nombre,
+        novedad=novedad_obj,
+        cel=cel,
+        articulo=articulo,
+        situacion=situacion,
+        version_estudiante=version_estudiante,
+        acciones=acciones,
+        datetime=datetime
+    )
+
+    pdf = HTML(string=html_content, base_url=request.url_root).write_pdf()
+    response = make_response(pdf)
+    response.headers['Content-Type'] = 'application/pdf'
+    response.headers['Content-Disposition'] = f'inline; filename=observador_{estudiante_id}.pdf'
+    return response

@@ -27,39 +27,39 @@
              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
             <div class="col-md-6">
                 <label for="nombre" class="form-label">Nombre *</label>
-                <input type="text" 
-                       class="form-control" 
-                       id="nombre" 
-                       name="nombre" 
-                       value="{{ docente.nombre if docente else '' }}" 
+                <input type="text"
+                       class="form-control"
+                       id="nombre"
+                       name="nombre"
+                       value="{{ docente.nombre if docente else '' }}"
                        required>
             </div>
 
             <div class="col-md-6">
                 <label for="documento" class="form-label">Documento</label>
-                <input type="text" 
-                       class="form-control" 
-                       id="documento" 
-                       name="documento" 
+                <input type="text"
+                       class="form-control"
+                       id="documento"
+                       name="documento"
                        value="{{ docente.documento if docente else '' }}">
             </div>
 
             <div class="col-md-6">
                 <label for="telefono" class="form-label">Teléfono</label>
-                <input type="text" 
-                       class="form-control" 
-                       id="telefono" 
-                       name="telefono" 
+                <input type="text"
+                       class="form-control"
+                       id="telefono"
+                       name="telefono"
                        value="{{ docente.telefono if docente else '' }}">
             </div>
 
             <div class="col-md-6">
                 <label for="email" class="form-label">Email</label>
 
-                <input type="email" 
-                       class="form-control" 
-                       id="email" 
-                       name="email" 
+                <input type="email"
+                       class="form-control"
+                       id="email"
+                       name="email"
                        value="{{ docente.email if docente else '' }}">
             </div>
             <div class="col-md-6">
@@ -97,10 +97,10 @@
             {% if docente %}
             <div class="col-12">
                 <div class="form-check">
-                    <input class="form-check-input" 
-                           type="checkbox" 
-                           id="activo" 
-                           name="activo" 
+                    <input class="form-check-input"
+                           type="checkbox"
+                           id="activo"
+                           name="activo"
                            {% if docente.activo %}checked{% endif %}>
                     <label class="form-check-label" for="activo">
                         Activo

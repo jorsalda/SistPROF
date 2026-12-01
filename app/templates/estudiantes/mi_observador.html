@@ -1,86 +1,173 @@
 {% extends "estudiantes/estudiante_base.html" %}
 
-{% block title %}Mi Observador | SistPROF{% endblock %}
-
-{% block estudiante_page_title %}
-    <i class="bi bi-eye me-2"></i>Mi Observador
-{% endblock %}
+{% block estudiante_page_title %}Mi Observador{% endblock %}
 
 {% block estudiante_content %}
-<div class="container-fluid py-4">
+<div class="container-fluid mt-4">
+    <div class="row">
 
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <div>
-            <h4 class="fw-bold mb-1">
-                <i class="bi bi-eye"></i>
-                Mi Observador
-            </h4>
-            <p class="text-muted mb-0">Registro de novedades y observaciones</p>
-        </div>
-    </div>
-
-    {% if novedades %}
-        <div class="row g-3">
-            {% for n in novedades %}
-            <div class="col-12">
-                <div class="card shadow-sm border-0">
-                    <div class="card-header d-flex justify-content-between align-items-center
-                        {% if n.gravedad and n.gravedad.value == 'Tipo 3' %}bg-danger text-white
-                        {% elif n.gravedad and n.gravedad.value == 'Tipo 2' %}bg-warning text-dark
-                        {% else %}bg-light{% endif %}">
-                        <div>
-                            <strong>
-                                {% if n.tipo_novedad %}
-                                    {{ n.tipo_novedad.value }}
-                                {% else %}
-                                    Novedad
-                                {% endif %}
-                            </strong>
-                            {% if n.gravedad %}
-                                <span class="badge bg-dark ms-2">{{ n.gravedad.value }}</span>
-                            {% endif %}
+        <!-- COLUMNA IZQUIERDA: FORMULARIO TIPO DOCUMENTO OFICIAL -->
+        <div class="col-md-8 mb-4">
+            {% if novedad_actual %}
+                <div class="card shadow-sm border-dark">
+                    <!-- Encabezado Institucional -->
+                    <div class="card-header bg-white border-bottom border-dark p-3">
+                        <div class="d-flex align-items-center">
+                            <div class="me-3 d-flex align-items-center justify-content-center border rounded"
+                                 style="width: 80px; height: 80px; background-color: #f8f9fa; border-style: dashed !important;">
+                                <span class="text-muted" style="font-size: 0.7rem; text-align: center;">Espacio<br>Escudo</span>
+                            </div>
+                            <div class="flex-grow-1 text-center">
+                                <h5 class="mb-1 fw-bold text-uppercase">{{ estudiante.colegio.nombre if estudiante.colegio else 'INSTITUCIÓN EDUCATIVA' }}</h5>
+                                <h6 class="mb-0 text-muted" style="font-size: 0.9rem;">OBSERVACIONES DE CONVIVENCIA AL ESTUDIANTE</h6>
+                            </div>
                         </div>
-                        <small>
-                            {{ n.fecha.strftime('%d/%m/%Y') }}
-                            {% if n.hora %}
-                                · {{ n.hora.strftime('%H:%M') }}
-                            {% endif %}
-                        </small>
+                        <div class="d-flex justify-content-between mt-3 text-muted" style="font-size: 0.8rem;">
+                            <span><strong>CÓDIGO:</strong> GC-PC-F01</span>
+                            <span><strong>FECHA:</strong> {{ novedad_actual.obj.fecha.strftime('%d-%m-%Y') }}</span>
+                        </div>
                     </div>
-                    <div class="card-body">
-                        <p class="mb-3">{{ n.informe }}</p>
 
-                        {% if n.respuestas and n.respuestas|length > 0 %}
-                        <hr>
-                        <h6 class="text-muted">
-                            <i class="bi bi-chat-dots"></i> Respuestas
-                        </h6>
-                        <ul class="list-unstyled mb-0">
-                            {% for r in n.respuestas %}
-                            <li class="mb-2 ps-3 border-start border-3 border-secondary">
-                                <small class="text-muted">
-                                    {{ r.usuario.nombre if r.usuario else 'Usuario' }}
-                                    · {{ r.fecha.strftime('%d/%m/%Y %H:%M') }}
-                                </small>
-                                <div>{{ r.mensaje }}</div>
-                            </li>
-                            {% endfor %}
-                        </ul>
+                    <div class="card-body">
+                        <!-- Datos del Estudiante -->
+                        <div class="row mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label fw-bold" style="font-size: 0.8rem;">Nombre del Estudiante</label>
+                                <input type="text" class="form-control form-control-sm bg-light" value="{{ estudiante.nombre }} {{ estudiante.apellido }}" readonly>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label fw-bold" style="font-size: 0.8rem;">Grupo</label>
+                                <input type="text" class="form-control form-control-sm bg-light" value="{{ estudiante.grado }} {{ estudiante.grupo }}" readonly>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label fw-bold" style="font-size: 0.8rem;">Fecha</label>
+                                <input type="text" class="form-control form-control-sm bg-light" value="{{ novedad_actual.obj.fecha.strftime('%d/%m/%Y') }}" readonly>
+                            </div>
+                        </div>
+
+                        <div class="row mb-3">
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold" style="font-size: 0.8rem;">Situación Tipo</label>
+                                <input type="text" class="form-control form-control-sm bg-light" value="{{ novedad_actual.obj.gravedad.value }}" readonly>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold" style="font-size: 0.8rem;">Artículo Manual</label>
+                                <input type="text" class="form-control form-control-sm bg-light" value="{{ novedad_actual.articulo if novedad_actual.articulo else 'N/A' }}" readonly>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-bold" style="font-size: 0.8rem;">CEL</label>
+                                <input type="text" class="form-control form-control-sm bg-light" value="{{ novedad_actual.cel if novedad_actual.cel else 'N/A' }}" readonly>
+                            </div>
+                        </div>
+
+                        <!-- 1. Situación -->
+                        <div class="mb-3">
+                            <label class="form-label fw-bold" style="font-size: 0.85rem;">1. DESCRIPCIÓN DE LA SITUACIÓN (Docente)</label>
+                            <div class="p-2 bg-light border rounded" style="white-space: pre-wrap; font-size: 0.9rem;">{{ novedad_actual.situacion }}</div>
+                        </div>
+
+                        <!-- 2 y 3. Formulario del Estudiante -->
+                        {% if novedad_actual.obj.descargo %}
+                            <!-- Si ya respondió, mostrar sus respuestas guardadas -->
+                            <div class="mb-3">
+                                <label class="form-label fw-bold text-success" style="font-size: 0.85rem;">2. VERSIÓN DEL ESTUDIANTE</label>
+                                <div class="p-2 bg-success bg-opacity-10 border border-success rounded" style="white-space: pre-wrap; font-size: 0.9rem;">{{ novedad_actual.obj.descargo.descripcion }}</div>
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label fw-bold text-success" style="font-size: 0.85rem;">3. ACCIONES PEDAGÓGICAS RESTITUTIVAS Y COMPROMISOS (Estudiante)</label>
+                                <div class="p-2 bg-success bg-opacity-10 border border-success rounded" style="white-space: pre-wrap; font-size: 0.9rem;">{{ novedad_actual.obj.descargo.compromisos_estudiante }}</div>
+                                <small class="text-muted d-block mt-2">Enviado el: {{ novedad_actual.obj.descargo.fecha.strftime('%d/%m/%Y a las %H:%M') }}</small>
+                            </div>
+                        {% else %}
+                            <!-- Si no ha respondido, mostrar el formulario editable -->
+                            <form action="{{ url_for('estudiante.mi_observador') }}" method="POST">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                                <input type="hidden" name="novedad_id" value="{{ novedad_actual.obj.id }}"/>
+
+                                <div class="mb-3">
+                                    <label class="form-label fw-bold" style="font-size: 0.85rem;">2. VERSIÓN DEL ESTUDIANTE</label>
+                                    <textarea name="descripcion" class="form-control" rows="3" placeholder="Escribe aquí qué pasó desde tu punto de vista..." required></textarea>
+                                </div>
+
+                                <div class="mb-3">
+                                    <label class="form-label fw-bold" style="font-size: 0.85rem;">3. ACCIONES PEDAGÓGICAS RESTITUTIVAS Y COMPROMISOS</label>
+                                    <textarea name="compromisos_estudiante" class="form-control" rows="3" placeholder="¿Qué te comprometes a hacer para solucionar la situación?" required></textarea>
+                                </div>
+
+                                <div class="mb-3 form-check bg-light p-2 border rounded">
+                                    <input type="checkbox" class="form-check-input ms-1" id="confirmar{{ novedad_actual.obj.id }}" required>
+                                    <label class="form-check-label text-dark ms-2" for="confirmar{{ novedad_actual.obj.id }}" style="font-size: 0.85rem;">
+                                        Confirmo que esta es mi versión de los hechos y me comprometo a cumplir con las acciones pedagógicas aquí descritas.
+                                    </label>
+                                </div>
+
+                                <button type="submit" class="btn btn-dark w-100">
+                                    <i class="bi bi-send"></i> Guardar y Firmar Observación
+                                </button>
+                            </form>
                         {% endif %}
+                    </div>
+                    <div class="card-footer bg-light text-center text-muted" style="font-size: 0.75rem;">
+                        Página 1 de 1
+                    </div>
+                </div>
+            {% else %}
+                <div class="text-center py-5 text-muted bg-white rounded shadow-sm border">
+                    <i class="bi bi-emoji-smile fs-1 d-block mb-3 text-success"></i>
+                    <h5>¡Felicidades!</h5>
+                    <p>No tienes ninguna anotación en tu observador.</p>
+                </div>
+            {% endif %}
+        </div>
+
+        <!-- COLUMNA DERECHA: HISTORIAL EN ACORDEÓN -->
+        <div class="col-md-4">
+            <div class="card shadow-sm border-dark">
+                <div class="card-header bg-dark text-white py-2 d-flex justify-content-between align-items-center">
+                    <h6 class="mb-0"><i class="bi bi-list-ul"></i> Mis Anotaciones</h6>
+                    <span class="badge bg-light text-dark">Total: {{ novedades|length }}</span>
+                </div>
+                <div class="card-body p-0">
+                    <div class="accordion accordion-flush" id="accordionNovedades">
+                        {% for item in novedades %}
+                        <div class="accordion-item">
+                            <h2 class="accordion-header" id="heading{{ item.obj.id }}">
+                                <button class="accordion-button collapsed py-2 px-3" type="button" data-bs-toggle="collapse" data-bs-target="#collapse{{ item.obj.id }}" aria-expanded="false">
+                                    <div class="d-flex justify-content-between w-100 me-3 align-items-center">
+                                        <div>
+                                            <strong style="font-size: 0.85rem;">{{ item.obj.tipo_novedad.value }}</strong><br>
+                                            <small class="text-muted" style="font-size: 0.75rem;">{{ item.obj.fecha.strftime('%d/%m/%Y') }}</small>
+                                        </div>
+                                        <div>
+                                            <span class="badge
+                                                {% if item.obj.gravedad.value == 'Tipo 3' %}bg-danger
+                                                {% elif item.obj.gravedad.value == 'Tipo 2' %}bg-warning text-dark
+                                                {% else %}bg-info text-dark{% endif %}" style="font-size: 0.7rem;">
+                                                {{ item.obj.gravedad.value }}
+                                            </span>
+                                        </div>
+                                    </div>
+                                </button>
+                            </h2>
+                            <div id="collapse{{ item.obj.id }}" class="accordion-collapse collapse" data-bs-parent="#accordionNovedades">
+                                <div class="accordion-body p-2 text-center">
+                                    <a href="{{ url_for('estudiante.mi_observador', novedad_id=item.obj.id) }}" class="btn btn-sm btn-outline-primary w-100">
+                                        <i class="bi bi-eye"></i> Ver / Responder
+                                    </a>
+                                </div>
+                            </div>
+                        </div>
+                        {% else %}
+                        <div class="text-center py-4 text-muted">
+                            <i class="bi bi-inbox fs-3 d-block mb-2"></i>
+                            No hay anotaciones.
+                        </div>
+                        {% endfor %}
                     </div>
                 </div>
             </div>
-            {% endfor %}
         </div>
-    {% else %}
-        <div class="card shadow-sm border-0">
-            <div class="card-body text-center py-5 text-muted">
-                <i class="bi bi-emoji-smile fs-1 d-block mb-2"></i>
-                <h5>¡Buen trabajo!</h5>
-                <p class="mb-0">No tienes novedades registradas en tu observador.</p>
-            </div>
-        </div>
-    {% endif %}
 
+    </div>
 </div>
 {% endblock %}

@@ -7,8 +7,16 @@ class Acudiente(db.Model):
     __table_args__ = {'extend_existing': True}
 
     id = db.Column(db.Integer, primary_key=True)
+
     nombre = db.Column(db.String(100), nullable=False)
+
+    # ✅ NUEVO CAMPO
+    segundo_nombre = db.Column(db.String(100), nullable=True)
+
     apellido = db.Column(db.String(100), nullable=True)
+
+    # ✅ NUEVO CAMPO
+    segundo_apellido = db.Column(db.String(100), nullable=True)
 
     # ✅ CAMPO AGREGADO: Documento de identidad
     documento = db.Column(db.String(20), unique=True, nullable=False)
@@ -45,12 +53,12 @@ class Acudiente(db.Model):
         lazy=True
     )
 
+    # ✅ MÉTODO ACTUALIZADO
     @property
     def nombre_completo(self):
-        """Retorna el nombre completo combinando nombre y apellido"""
-        if self.apellido:
-            return f"{self.nombre} {self.apellido}"
-        return self.nombre
+        """Retorna el nombre completo del acudiente con los 4 campos"""
+        partes = [self.nombre, self.segundo_nombre, self.apellido, self.segundo_apellido]
+        return " ".join([p for p in partes if p])
 
     def __repr__(self):
         return f'<Acudiente {self.nombre_completo}>'

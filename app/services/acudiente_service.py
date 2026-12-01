@@ -37,7 +37,7 @@ class AcudienteService:
                 'nombre': est.nombre,
                 'apellido': est.apellido,
                 'grado': est.grado,
-                'grupo': est.grupo,
+                'grupo': est.grupo_rel.nombre if est.grupo_rel else None,
                 'jornada': self._get_jornada_nombre(est.jornada_id),
                 'promedio_general': self.get_promedio_general(est.id),
                 'asistencia': self.get_asistencia_porcentaje(est.id),
@@ -73,7 +73,7 @@ class AcudienteService:
             'nombre': estudiante.nombre,
             'apellido': estudiante.apellido,
             'grado': estudiante.grado,
-            'grupo': estudiante.grupo,
+            'grupo': estudiante.grupo_rel.nombre if estudiante.grupo_rel else None,
             'jornada': self._get_jornada_nombre(estudiante.jornada_id),
             'direccion': estudiante.direccion,
             'telefono': estudiante.telefono

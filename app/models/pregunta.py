@@ -6,6 +6,9 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 class Pregunta(db.Model):
     __tablename__ = "preguntas"
+    __table_args__ = (
+        db.Index('idx_preguntas_examen', 'examen_id'),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     tipo = db.Column(db.String(20), default='icfes', nullable=False)

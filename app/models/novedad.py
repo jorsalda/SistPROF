@@ -25,12 +25,29 @@ class Novedad(db.Model):
     __table_args__ = {'extend_existing': True}
 
     id = db.Column(db.Integer, primary_key=True)
-    tipo_novedad = db.Column(db.Enum(TipoNovedad), nullable=False)
+
+    tipo_novedad = db.Column(
+        db.Enum(TipoNovedad, values_callable=lambda x: [e.value for e in x]),
+        nullable=False
+    )
     informe = db.Column(db.Text, nullable=False)
     fecha = db.Column(db.Date, nullable=False, default=datetime.utcnow)
     hora = db.Column(db.Time, nullable=False, default=datetime.utcnow)
     categoria = db.Column(db.String(20), nullable=True)
-    gravedad = db.Column(db.Enum(TipoGravedad), nullable=False)
+
+    gravedad = db.Column(
+        db.Enum(TipoGravedad, values_callable=lambda x: [e.value for e in x]),
+        nullable=False
+    )
+
+    # ✅ CAMPOS FALTANTES AGREGADOS
+    notificada = db.Column(db.Boolean, default=False)
+    editada_en = db.Column(db.DateTime, nullable=True)
+    editada_por = db.Column(
+        db.Integer,
+        db.ForeignKey("usuarios.id", ondelete="SET NULL"),
+        nullable=True
+    )
 
     estudiante_id = db.Column(
         db.Integer,
@@ -45,6 +62,9 @@ class Novedad(db.Model):
 
     # Relaciones
     estudiante = db.relationship("Estudiante", backref="novedades", lazy=True)
+
+    # ✅ Relación para el que editó (opcional, pero buena práctica)
+    usuario_edicion = db.relationship("Usuario", foreign_keys=[editada_por])
 
     def __repr__(self):
         return f'<Novedad {self.estudiante_id} - {self.tipo_novedad} ({self.gravedad})>'

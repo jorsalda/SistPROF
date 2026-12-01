@@ -1,6 +1,7 @@
 # ==========================================================
 # ESTUDIANTES ROUTES - SistPROF (CORREGIDO)
 # ==========================================================
+
 from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify, abort
 from flask_login import login_required, current_user
 from werkzeug.security import generate_password_hash
@@ -30,6 +31,7 @@ from app.models.materia import Materia
 from app.models.periodo_academico import PeriodoAcademico
 from app.models.diagnostico_estudiante import DiagnosticoEstudiante
 from app.models.nota_componente import NotaComponenteEstudiante
+from app.models.novedad import Novedad
 # ✅ CORRECCIÓN CRÍTICA: EL BLUEPRINT DEBE DEFINIRSE ANTES DE CUALQUIER RUTA
 estudiante_bp = Blueprint(
     "estudiante",
@@ -428,10 +430,9 @@ def mi_asistencia():
 # ==========================================================
 # MI OBSERVADOR
 # ==========================================================
-@estudiante_bp.route('/mi-observador')
+@estudiante_bp.route('/mi-observador', methods=['GET', 'POST'])
 @login_required
 def mi_observador():
-    """Vista del observador del estudiante: novedades + respuestas."""
     if current_user.rol != 'estudiante':
         flash('Acceso no autorizado', 'danger')
         return redirect(url_for('auth.login'))
@@ -442,17 +443,110 @@ def mi_observador():
         return redirect(url_for('auth.logout'))
 
     from app.models.novedad import Novedad
+    from app.models.descargo_estudiante import DescargoEstudiante
+    from app.extensions import db
 
-    novedades = Novedad.query.filter_by(
+    # --- Lógica POST (Guardar descargo) ---
+    if request.method == 'POST':
+        novedad_id = request.form.get('novedad_id', type=int)
+        descripcion = request.form.get('descripcion', '').strip()
+        compromisos_estudiante = request.form.get('compromisos_estudiante', '').strip()
+
+        if novedad_id and descripcion and compromisos_estudiante:
+            try:
+                existe = DescargoEstudiante.query.filter_by(novedad_id=novedad_id).first()
+                if existe:
+                    flash('Ya has enviado un descargo para esta observación.', 'warning')
+                else:
+                    nuevo_descargo = DescargoEstudiante(
+                        novedad_id=novedad_id,
+                        estudiante_id=estudiante.id,
+                        descripcion=descripcion,
+                        compromisos_estudiante=compromisos_estudiante
+                    )
+                    db.session.add(nuevo_descargo)
+                    db.session.commit()
+                    flash('✅ Descargo y compromisos enviados correctamente.', 'success')
+            except Exception as e:
+                db.session.rollback()
+                flash(f'Error al guardar el descargo: {str(e)}', 'danger')
+        else:
+            flash('Debes escribir tu versión y tus compromisos.', 'danger')
+
+        # Redirigir a la misma novedad para que se actualice la vista
+        return redirect(url_for('estudiante.mi_observador', novedad_id=novedad_id))
+
+    # --- Lógica GET (Mostrar observaciones) ---
+
+    # 1. Obtener todas las novedades del estudiante
+    novedades_raw = Novedad.query.filter_by(
         estudiante_id=estudiante.id
     ).order_by(Novedad.fecha.desc(), Novedad.hora.desc()).all()
+
+    # 2. Procesar las novedades para el panel derecho (lista)
+    lista_novedades = []
+    for nov in novedades_raw:
+        # Lógica de parseo (la misma que tenías)
+        informe = nov.informe
+        situacion = informe
+        version = ""
+        acciones = ""
+        articulo = ""
+        cel = ""
+
+        if "SITUACIÓN:" in informe:
+            partes = informe.split("SITUACIÓN:")
+            pre_situacion = partes[0]
+            resto = partes[1]
+
+            for linea in pre_situacion.split("\n"):
+                if "CEL:" in linea: cel = linea.replace("CEL:", "").strip()
+                if "ARTÍCULO MANUAL:" in linea: articulo = linea.replace("ARTÍCULO MANUAL:", "").strip()
+
+            if "VERSIÓN DEL ESTUDIANTE:" in resto:
+                sub_partes = resto.split("VERSIÓN DEL ESTUDIANTE:")
+                situacion = sub_partes[0].strip()
+                resto2 = sub_partes[1]
+
+                if "ACCIONES PEDAGÓGICAS:" in resto2:
+                    sub_partes2 = resto2.split("ACCIONES PEDAGÓGICAS:")
+                    version = sub_partes2[0].strip()
+                    acciones = sub_partes2[1].strip()
+                else:
+                    version = resto2.strip()
+            else:
+                situacion = resto.strip()
+
+        lista_novedades.append({
+            'obj': nov,
+            'cel': cel,
+            'articulo': articulo,
+            'situacion': situacion,
+            'version': version,
+            'acciones': acciones
+        })
+
+    # 3. Determinar qué novedad mostrar en el formulario izquierdo
+    novedad_id_seleccionada = request.args.get('novedad_id', type=int)
+    novedad_actual = None
+
+    if novedad_id_seleccionada:
+        # Buscar la novedad seleccionada en la lista
+        for item in lista_novedades:
+            if item['obj'].id == novedad_id_seleccionada:
+                novedad_actual = item
+                break
+
+    # Si no hay ninguna seleccionada, mostrar la primera (la más reciente)
+    if not novedad_actual and lista_novedades:
+        novedad_actual = lista_novedades[0]
 
     return render_template(
         'estudiantes/mi_observador.html',
         estudiante=estudiante,
-        novedades=novedades
+        novedades=lista_novedades,
+        novedad_actual=novedad_actual  # ✅ Enviamos solo una novedad para el formulario
     )
-
 
 # ==========================================================
 # MIS CITACIONES
@@ -601,8 +695,12 @@ def api_jornadas_por_sede(sede_id):
 @login_required
 def nuevo():
     if request.method == "POST":
+        # ✅ CAPTURA DE LOS 4 CAMPOS DE NOMBRE
         nombre = request.form.get("nombre", "").strip()
+        segundo_nombre = request.form.get("segundo_nombre", "").strip() or None
         apellido = request.form.get("apellido", "").strip()
+        segundo_apellido = request.form.get("segundo_apellido", "").strip() or None
+
         tipo_documento = request.form.get("tipo_documento", "").strip()
         documento = request.form.get("documento", "").strip()
         email = request.form.get("email", "").strip().lower()
@@ -640,8 +738,12 @@ def nuevo():
 
         qr_token = f"EST-{current_user.colegio_id}-{secrets.token_hex(8).upper()}"
 
+        # ✅ CREACIÓN DE USUARIO CON 4 CAMPOS
         usuario_estudiante = Usuario(
-            nombre=f"{nombre} {apellido}",
+            nombre=nombre,
+            segundo_nombre=segundo_nombre,
+            apellido=apellido,
+            segundo_apellido=segundo_apellido,
             email=email,
             password_hash=generate_password_hash(documento),
             rol='estudiante',
@@ -653,9 +755,12 @@ def nuevo():
         db.session.add(usuario_estudiante)
         db.session.flush()
 
+        # ✅ CREACIÓN DE ESTUDIANTE CON 4 CAMPOS
         estudiante = Estudiante(
             nombre=nombre,
+            segundo_nombre=segundo_nombre,
             apellido=apellido,
+            segundo_apellido=segundo_apellido,
             tipo_documento=tipo_documento,
             documento=documento,
             email=email,
@@ -722,91 +827,91 @@ def nuevo():
 @requiere_permiso('secretaria.editar_estudiantes')
 @login_required
 def editar(id):
-    estudiante = Estudiante.query.filter_by(id=id, colegio_id=current_user.colegio_id).first_or_404()
+    estudiante = Estudiante.query.get_or_404(id)
 
-    if request.method == "POST":
-        print("🔥 DATOS RECIBIDOS:", request.form.to_dict())
-        nombre = request.form.get("nombre", "").strip()
-        apellido = request.form.get("apellido", "").strip()
-        grupo_id = request.form.get("grupo_id", type=int)
-        sede_id = request.form.get("sede_id", type=int)
-        jornada_id = request.form.get("jornada_id", type=int)
-        docente_id = request.form.get("docente_id", type=int)
-        direccion = request.form.get("direccion", "").strip()
-        telefono = request.form.get("telefono", "").strip()
-        acudiente_principal_id = request.form.get("acudiente_principal_id", type=int)
-
-        tipo_documento = request.form.get("tipo_documento", "").strip()
-        documento = request.form.get("documento", "").strip()
-        email = request.form.get("email", "").strip()
-        password = request.form.get("password", "").strip()
-
-        # 👇 CAPTURAR DIAGNÓSTICOS (texto multilínea del formulario)
-        diagnosticos_texto = request.form.get("diagnosticos", "").strip()
-        requiere_piar = request.form.get("requiere_piar") == "on"
-
-        if not nombre or not apellido or not grupo_id:
-            flash("Nombre, apellido y grupo son obligatorios", "danger")
-            return redirect(url_for("estudiante.editar", id=id))
-
-        grupo_obj = Grupo.query.filter_by(id=grupo_id, colegio_id=current_user.colegio_id).first()
-        if not grupo_obj:
-            flash("Grupo no válido", "danger")
-            return redirect(url_for("estudiante.editar", id=id))
-
-        # Actualizar datos básicos
-        estudiante.nombre = nombre
-        estudiante.apellido = apellido
-        estudiante.direccion = direccion if direccion else estudiante.direccion
-        estudiante.telefono = telefono if telefono else estudiante.telefono
-        estudiante.acudiente_principal_id = acudiente_principal_id if acudiente_principal_id else estudiante.acudiente_principal_id
-        estudiante.grupo_id = grupo_obj.id
-        estudiante.sede_id = (sede_id if sede_id else grupo_obj.sede_id)
-        estudiante.jornada_id = (jornada_id if jornada_id else grupo_obj.jornada_id)
-        estudiante.docente_id = docente_id
-        estudiante.tipo_documento = tipo_documento if tipo_documento else estudiante.tipo_documento
-        estudiante.documento = documento if documento else estudiante.documento
-        estudiante.requiere_piar = requiere_piar
-
-        # Actualizar correo
-        if email:
-            estudiante.email = email
-            if estudiante.usuario:
-                estudiante.usuario.email = email
-
-        # Actualizar contraseña
-        if password and estudiante.usuario:
-            from werkzeug.security import generate_password_hash
-            estudiante.usuario.password_hash = generate_password_hash(password)
-
-        if 'activo' in request.form:
-            estudiante.activo = request.form.get("activo") == "on"
-
-        try:
-            db.session.commit()  # Guarda datos del estudiante
-
-            # 👇 AGREGUE ESTAS LÍNEAS AQUÍ
-            from app.models.diagnostico_estudiante import DiagnosticoEstudiante
-            if diagnosticos_texto:
-                for linea in diagnosticos_texto.split('\n'):
-                    if linea.strip():
-                        db.session.add(DiagnosticoEstudiante(estudiante_id=estudiante.id, descripcion=linea.strip()))
-            # 👆 FIN DE LO QUE DEBE AGREGAR
-
-            db.session.commit()  # Guarda los diagnósticos
-            flash(f"Estudiante '{nombre} {apellido}' actualizado", "success")
-            return redirect(url_for("estudiante.listar"))
-        except Exception as e:
-            db.session.rollback()
-            flash(f"Error al actualizar: {str(e)}", "danger")
-            return redirect(url_for("estudiante.editar", id=id))
-
+    # Cargar datos para el formulario
     sedes = Sede.query.filter_by(colegio_id=current_user.colegio_id, activo=True).all()
     jornadas = Jornada.query.filter_by(colegio_id=current_user.colegio_id, activo=True).all()
     docentes = Docente.query.filter_by(colegio_id=current_user.colegio_id, activo=True).all()
     grupos = Grupo.query.filter_by(colegio_id=current_user.colegio_id, activo=True).order_by(Grupo.grado,
                                                                                              Grupo.nombre).all()
     acudientes = Acudiente.query.filter_by(colegio_id=current_user.colegio_id).order_by(Acudiente.nombre).all()
+
+    if request.method == "POST":
+        try:
+            # ✅ CAPTURA DE LOS 4 CAMPOS DE NOMBRE
+            nombre = request.form.get("nombre", "").strip()
+            segundo_nombre = request.form.get("segundo_nombre", "").strip() or None
+            apellido = request.form.get("apellido", "").strip()
+            segundo_apellido = request.form.get("segundo_apellido", "").strip() or None
+
+            tipo_documento = request.form.get("tipo_documento", "").strip()
+            documento = request.form.get("documento", "").strip()
+            email = request.form.get("email", "").strip().lower()
+            grupo_id = request.form.get("grupo_id", type=int)
+            sede_id = request.form.get("sede_id", type=int)
+            jornada_id = request.form.get("jornada_id", type=int)
+            docente_id = request.form.get("docente_id", type=int) or None
+            direccion = request.form.get("direccion", "").strip()
+            telefono = request.form.get("telefono", "").strip()
+            acudiente_principal_id = request.form.get("acudiente_principal_id", type=int)
+
+            # Validaciones básicas
+            if not nombre or not apellido or not documento or not email:
+                flash("Nombre, Apellido, Documento y Email son obligatorios", "danger")
+                return redirect(url_for("estudiante.editar", id=id))
+
+            # Verificar duplicados (excluyendo al estudiante actual)
+            if Usuario.query.filter(Usuario.email == email, Usuario.id != estudiante.usuario_id).first():
+                flash("El correo electrónico ya está registrado por otro usuario", "danger")
+                return redirect(url_for("estudiante.editar", id=id))
+
+            if Estudiante.query.filter(Estudiante.documento == documento, Estudiante.id != id,
+                                       Estudiante.colegio_id == current_user.colegio_id).first():
+                flash("Ya existe otro estudiante con ese documento", "danger")
+                return redirect(url_for("estudiante.editar", id=id))
+
+            grupo_obj = Grupo.query.filter_by(id=grupo_id, colegio_id=current_user.colegio_id).first()
+            if not grupo_obj:
+                flash("Grupo no válido", "danger")
+                return redirect(url_for("estudiante.editar", id=id))
+
+            # ✅ ACTUALIZAR USUARIO CON 4 CAMPOS
+            usuario = Usuario.query.get(estudiante.usuario_id)
+            if usuario:
+                usuario.nombre = nombre
+                usuario.segundo_nombre = segundo_nombre
+                usuario.apellido = apellido
+                usuario.segundo_apellido = segundo_apellido
+                usuario.email = email
+                usuario.sede_id = (sede_id if sede_id else grupo_obj.sede_id)
+
+            # ✅ ACTUALIZAR ESTUDIANTE CON 4 CAMPOS
+            estudiante.nombre = nombre
+            estudiante.segundo_nombre = segundo_nombre
+            estudiante.apellido = apellido
+            estudiante.segundo_apellido = segundo_apellido
+            estudiante.tipo_documento = tipo_documento
+            estudiante.documento = documento
+            estudiante.email = email
+            estudiante.direccion = direccion
+            estudiante.telefono = telefono
+            estudiante.acudiente_principal_id = acudiente_principal_id
+            estudiante.grupo_id = grupo_obj.id
+            estudiante.sede_id = (sede_id if sede_id else grupo_obj.sede_id)
+            estudiante.jornada_id = (jornada_id if jornada_id else grupo_obj.jornada_id)
+            estudiante.docente_id = docente_id
+
+            db.session.commit()
+
+            flash(f"Estudiante '{nombre} {apellido}' actualizado correctamente", "success")
+            return redirect(url_for("estudiante.listar"))
+
+        except Exception as e:
+            db.session.rollback()
+            print(f"ERROR AL EDITAR ESTUDIANTE: {str(e)}")
+            flash(f"Error al actualizar estudiante: {str(e)}", "danger")
+            return redirect(url_for("estudiante.editar", id=id))
 
     return render_template(
         "estudiantes/formulario.html",
@@ -819,7 +924,6 @@ def editar(id):
         acudientes=acudientes,
         edit_mode=True
     )
-
 
 # =========================================================
 # ELIMINAR ESTUDIANTE
@@ -913,7 +1017,7 @@ def buscar_por_qr(token):
             "estudiante": {
                 "id": estudiante.id,
                 "nombre": estudiante.nombre,
-                "grupo": (estudiante.grupo.nombre if estudiante.grupo else "")
+                "grupo": (estudiante.grupo_rel.nombre if estudiante.grupo_rel else "")
             }
         })
     return jsonify({"success": False, "message": "Estudiante no encontrado"}), 404

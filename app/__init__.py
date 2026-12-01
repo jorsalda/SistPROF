@@ -196,8 +196,13 @@ def create_app():
     def inject_layout():
         from flask_login import current_user
         if current_user.is_authenticated:
-            return dict(
-                layout="secretaria/secretaria_base.html" if current_user.rol == 'secretaria' else "colegio/colegio_base.html")
+            if current_user.rol == 'secretaria':
+                layout = "secretaria/secretaria_base.html"
+            elif current_user.rol == 'coordinador':
+                layout = "coordinador/coordinador_base.html"
+            else:
+                layout = "colegio/colegio_base.html"
+            return dict(layout=layout)
         return dict(layout="colegio/colegio_base.html")
 
     return app

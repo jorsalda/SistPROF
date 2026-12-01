@@ -89,6 +89,11 @@ from .notification_log import NotificationLog
 # Docente-Áreas
 from .docente_area import DocenteAreas
 from .diagnostico_estudiante import DiagnosticoEstudiante
+from .mallas_historial import HistorialNotas, MallaEvaluacion, MallaEvaluacionDetalle, MallaPlantilla, MallaPlantillaColumna
+
+
+from .grupo_area import GrupoArea
+from .examen import ProgramacionExamen
 
 # Exportar
 __all__ = [

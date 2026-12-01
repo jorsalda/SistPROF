@@ -5,7 +5,7 @@ from werkzeug.security import generate_password_hash
 from sqlalchemy import func
 from app.models.coordinador import Coordinador
 from app.extensions import db
-from app.utils.permisos import requiere_permiso, tiene_permiso
+from app.utils.permisos import requiere_permiso, requiere_permiso_o_roles, tiene_permiso
 from app.utils.permisos_catalogo import (
     SECRETARIA_CREAR_DOCENTES,
     SECRETARIA_EDITAR_DOCENTES,
@@ -44,7 +44,7 @@ from app.services.colegio_usuarios_service import (
 )
 from app.utils.permisos_catalogo import CATALOGO, catalogo_por_grupo
 from app.models.permiso_usuario import PermisoUsuario
-
+from app.models.alerta import Alerta  # ✅ AGREGAR ESTA LÍNEA
 colegio_bp = Blueprint(
     "colegio",
     __name__,
@@ -654,8 +654,12 @@ def nuevo_docente():
 
     if request.method == "POST":
         try:
+            # ✅ CAPTURA DE LOS 4 CAMPOS DE NOMBRE
             nombre = request.form.get("nombre", "").strip()
+            segundo_nombre = request.form.get("segundo_nombre", "").strip() or None
             apellido = request.form.get("apellido", "").strip()
+            segundo_apellido = request.form.get("segundo_apellido", "").strip() or None
+
             documento = request.form.get("documento", "").strip()
             telefono = request.form.get("telefono", "").strip()
             email = request.form.get("email", "").strip()
@@ -663,8 +667,12 @@ def nuevo_docente():
             password = request.form.get("password", "").strip()
             sede_id = request.form.get("sede_id")
 
+            # Validaciones
             if not nombre:
-                flash("El nombre completo es obligatorio", "danger")
+                flash("El nombre es obligatorio", "danger")
+                return redirect(url_for("colegio.nuevo_docente"))
+            if not apellido:
+                flash("El apellido es obligatorio", "danger")
                 return redirect(url_for("colegio.nuevo_docente"))
             if not email:
                 flash("El correo electrónico es obligatorio", "danger")
@@ -680,8 +688,12 @@ def nuevo_docente():
                 flash("El correo electrónico ya está registrado", "danger")
                 return redirect(url_for("colegio.nuevo_docente"))
 
+            # ✅ CREACIÓN DE USUARIO CON 4 CAMPOS
             usuario = Usuario(
                 nombre=nombre,
+                segundo_nombre=segundo_nombre,
+                apellido=apellido,
+                segundo_apellido=segundo_apellido,
                 email=email,
                 password_hash=generate_password_hash(password),
                 rol='docente',
@@ -693,10 +705,13 @@ def nuevo_docente():
             db.session.add(usuario)
             db.session.flush()
 
+            # ✅ CREACIÓN DE DOCENTE CON 4 CAMPOS
             docente = Docente(
                 usuario_id=usuario.id,
                 nombre=nombre,
-                apellido=apellido if apellido else None,
+                segundo_nombre=segundo_nombre,
+                apellido=apellido,
+                segundo_apellido=segundo_apellido,
                 documento=documento if documento else None,
                 telefono=telefono if telefono else None,
                 email=email if email else None,
@@ -707,16 +722,17 @@ def nuevo_docente():
             )
             db.session.add(docente)
             db.session.commit()
-            flash(f"Docente '{nombre}' registrado correctamente", "success")
+
+            flash(f"Docente '{nombre} {apellido}' registrado correctamente", "success")
             return redirect(url_for("colegio.lista_docentes"))
 
         except Exception as e:
             db.session.rollback()
+            print(f"ERROR AL CREAR DOCENTE: {str(e)}")
             flash(f"Error al registrar docente: {str(e)}", "danger")
             return redirect(url_for("colegio.nuevo_docente"))
 
     return render_template("docentes/formulario.html", docente=None, titulo="Nuevo Docente", sedes=sedes)
-
 
 @colegio_bp.route("/docentes/editar/<int:id>", methods=["GET", "POST"])
 @login_required
@@ -727,8 +743,12 @@ def editar_docente(id):
 
     if request.method == "POST":
         try:
+            # ✅ CAPTURA DE LOS 4 CAMPOS
             nombre = request.form.get("nombre", "").strip()
+            segundo_nombre = request.form.get("segundo_nombre", "").strip() or None
             apellido = request.form.get("apellido", "").strip()
+            segundo_apellido = request.form.get("segundo_apellido", "").strip() or None
+
             documento = request.form.get("documento", "").strip()
             telefono = request.form.get("telefono", "").strip()
             email = request.form.get("email", "").strip()
@@ -749,7 +769,11 @@ def editar_docente(id):
                     flash("El correo electrónico ya está registrado por otro usuario", "danger")
                     return redirect(url_for("colegio.editar_docente", id=docente.id))
 
+                # ✅ ACTUALIZAR USUARIO CON LOS 4 CAMPOS
                 docente.usuario.nombre = nombre
+                docente.usuario.segundo_nombre = segundo_nombre
+                docente.usuario.apellido = apellido
+                docente.usuario.segundo_apellido = segundo_apellido
                 docente.usuario.email = email
                 docente.usuario.sede_id = sede_id
 
@@ -758,6 +782,9 @@ def editar_docente(id):
             else:
                 usuario = Usuario(
                     nombre=nombre,
+                    segundo_nombre=segundo_nombre,
+                    apellido=apellido,
+                    segundo_apellido=segundo_apellido,
                     email=email,
                     password_hash=generate_password_hash("cambiarmepronto123"),
                     rol='docente',
@@ -770,8 +797,11 @@ def editar_docente(id):
                 db.session.flush()
                 docente.usuario_id = usuario.id
 
+            # ✅ ACTUALIZAR DOCENTE CON LOS 4 CAMPOS
             docente.nombre = nombre
+            docente.segundo_nombre = segundo_nombre
             docente.apellido = apellido if apellido else None
+            docente.segundo_apellido = segundo_apellido
             docente.documento = documento if documento else None
             docente.telefono = telefono if telefono else None
             docente.email = email if email else None
@@ -789,7 +819,6 @@ def editar_docente(id):
             return redirect(url_for("colegio.editar_docente", id=docente.id))
 
     return render_template("docentes/formulario.html", docente=docente, titulo="Editar Docente", sedes=sedes)
-
 
 @colegio_bp.route("/docentes/<int:id>/cambiar-estado")
 @login_required
@@ -969,15 +998,17 @@ def lista_coordinadores():
 def nuevo_coordinador():
     if request.method == "POST":
         try:
+            # ✅ CAPTURA DE LOS 4 CAMPOS
             nombre = request.form.get("nombre", "").strip()
+            segundo_nombre = request.form.get("segundo_nombre", "").strip() or None
             apellido = request.form.get("apellido", "").strip()
+            segundo_apellido = request.form.get("segundo_apellido", "").strip() or None
+
             documento = request.form.get("documento", "").strip()
-            email = request.form.get("email", "").strip()
+            email = request.form.get("email", "").strip().lower()
             telefono = request.form.get("telefono", "").strip()
             direccion = request.form.get("direccion", "").strip()
             sede_id = request.form.get("sede_id")
-
-            nombre_completo = f"{nombre} {apellido}".strip()
 
             if not nombre or not apellido or not documento or not email or not sede_id:
                 flash("Complete todos los campos obligatorios correctamente", "danger")
@@ -989,11 +1020,15 @@ def nuevo_coordinador():
                 flash("El correo electrónico ya está registrado.", "warning")
                 return redirect(url_for("colegio.nuevo_coordinador"))
 
+            # ✅ CREAR USUARIO CON 4 CAMPOS SEPARADOS (NO CONCATENADOS)
             nuevo_usuario = Usuario(
                 email=email,
                 password_hash=password_hash,
                 rol="coordinador",
-                nombre=nombre_completo,
+                nombre=nombre,
+                segundo_nombre=segundo_nombre,
+                apellido=apellido,
+                segundo_apellido=segundo_apellido,
                 colegio_id=current_user.colegio_id
             )
             db.session.add(nuevo_usuario)
@@ -1006,13 +1041,12 @@ def nuevo_coordinador():
                 cargo="Coordinador Académico",
                 documento=documento,
                 telefono=telefono if telefono else None,
-                direccion=direccion if direccion else None,
-                apellido=apellido if apellido else None
+                direccion=direccion if direccion else None
             )
             db.session.add(nuevo_coord)
             db.session.commit()
 
-            flash(f"Coordinador '{nombre_completo}' creado exitosamente.", "success")
+            flash(f"✅ Coordinador '{nombre} {apellido}' creado exitosamente.", "success")
             return redirect(url_for("colegio.lista_coordinadores"))
 
         except Exception as e:
@@ -1032,13 +1066,18 @@ def editar_coordinador(coordinador_id):
 
     if request.method == 'POST':
         try:
+            # ✅ CAPTURA DE LOS 4 CAMPOS
             nombre = request.form.get('nombre', '').strip()
+            segundo_nombre = request.form.get('segundo_nombre', '').strip() or None
+            apellido = request.form.get('apellido', '').strip()
+            segundo_apellido = request.form.get('segundo_apellido', '').strip() or None
+
             documento = request.form.get('documento', '').strip()
             telefono = request.form.get('telefono', '').strip()
-            email = request.form.get('email', '').strip()
+            email = request.form.get('email', '').strip().lower()
             sede_id = request.form.get('sede_id')
 
-            if not nombre or not email or not sede_id:
+            if not nombre or not apellido or not email or not sede_id:
                 flash("Campos obligatorios faltantes", "danger")
                 return redirect(url_for('colegio.editar_coordinador', coordinador_id=coordinador.id))
 
@@ -1047,21 +1086,27 @@ def editar_coordinador(coordinador_id):
                 flash('El correo electrónico ya está registrado por otro usuario', 'danger')
                 return redirect(url_for('colegio.editar_coordinador', coordinador_id=coordinador.id))
 
+            # ✅ ACTUALIZAR USUARIO CON 4 CAMPOS
             coordinador.usuario.nombre = nombre
+            coordinador.usuario.segundo_nombre = segundo_nombre
+            coordinador.usuario.apellido = apellido
+            coordinador.usuario.segundo_apellido = segundo_apellido
             coordinador.usuario.email = email
+
             coordinador.documento = documento
             coordinador.telefono = telefono
-            coordinador.sede_id = sede_id
+            coordinador.sede_id = int(sede_id) if sede_id else None
+
             db.session.commit()
-            flash('Coordinador actualizado correctamente', 'success')
+            flash('✅ Coordinador actualizado correctamente', 'success')
             return redirect(url_for('colegio.lista_coordinadores'))
+
         except Exception as e:
             db.session.rollback()
             flash(f'Error al actualizar: {str(e)}', 'danger')
             return redirect(url_for('colegio.editar_coordinador', coordinador_id=coordinador.id))
 
     return render_template('coordinador/editar_coordinador.html', coordinador=coordinador, sedes=sedes)
-
 
 @colegio_bp.route('/coordinadores/<int:coordinador_id>/cambiar-estado')
 @login_required
@@ -1195,7 +1240,7 @@ def lista_estudiantes():
 
 @colegio_bp.route("/acudientes")
 @login_required
-@requiere_permiso('secretaria.ver_acudientes')
+@requiere_permiso_o_roles('secretaria.ver_acudientes', ('coordinador',))
 def lista_acudientes():
     from app.models.acudiente import Acudiente
     acudientes = Acudiente.query.filter_by(colegio_id=current_user.colegio_id).order_by(Acudiente.nombre).all()
@@ -1211,96 +1256,161 @@ def lista_acudientes():
 
 @colegio_bp.route("/acudientes/nuevo", methods=["GET", "POST"])
 @login_required
-@requiere_permiso('secretaria.crear_acudientes')
+@requiere_permiso_o_roles('secretaria.crear_acudientes', ('coordinador',))
 def nuevo_acudiente():
     from app.models.acudiente import Acudiente
+
     if request.method == "POST":
         try:
+            # ✅ CAPTURA SEGURA DE LOS 4 CAMPOS
             nombre = request.form.get("nombre", "").strip()
+            segundo_nombre = request.form.get("segundo_nombre", "").strip() or None
             apellido = request.form.get("apellido", "").strip()
+            segundo_apellido = request.form.get("segundo_apellido", "").strip() or None
+
             documento = request.form.get("documento", "").strip()
-            email = request.form.get("email", "").strip()
+            email = request.form.get("email", "").strip().lower()
             telefono = request.form.get("telefono", "").strip()
             direccion = request.form.get("direccion", "").strip()
             parentesco = request.form.get("parentesco", "").strip()
             password = request.form.get("password", "").strip()
 
-            if not nombre or not email or not password or len(password) < 6:
-                flash("Datos incompletos o contraseña débil", "danger")
+            # Validaciones básicas
+            if not nombre or not apellido or not email or not password:
+                flash("Nombre, Apellido, Email y Contraseña son obligatorios", "danger")
+                return redirect(url_for("colegio.nuevo_acudiente"))
+
+            if len(password) < 6:
+                flash("La contraseña debe tener al menos 6 caracteres", "danger")
                 return redirect(url_for("colegio.nuevo_acudiente"))
 
             if Usuario.query.filter_by(email=email).first():
                 flash("El correo electrónico ya está registrado", "danger")
                 return redirect(url_for("colegio.nuevo_acudiente"))
 
-            usuario = Usuario(nombre=nombre, email=email, password_hash=generate_password_hash(password),
-                              rol='acudiente', colegio_id=current_user.colegio_id, is_active=True, is_approved=True)
+            # ✅ CREAR USUARIO CON LOS 4 CAMPOS
+            usuario = Usuario(
+                nombre=nombre,
+                segundo_nombre=segundo_nombre,
+                apellido=apellido,
+                segundo_apellido=segundo_apellido,
+                email=email,
+                password_hash=generate_password_hash(password),
+                rol='acudiente',
+                colegio_id=current_user.colegio_id,
+                is_active=True,
+                is_approved=True
+            )
             db.session.add(usuario)
             db.session.flush()
 
-            acudiente = Acudiente(usuario_id=usuario.id, nombre=nombre, documento=documento, apellido=apellido,
-                                  email=email, telefono=telefono, direccion=direccion, parentesco=parentesco,
-                                  colegio_id=current_user.colegio_id)
+            # ✅ CREAR ACUDIENTE CON LOS 4 CAMPOS
+            acudiente = Acudiente(
+                usuario_id=usuario.id,
+                nombre=nombre,
+                segundo_nombre=segundo_nombre,
+                apellido=apellido,
+                segundo_apellido=segundo_apellido,
+                documento=documento,
+                email=email,
+                telefono=telefono,
+                direccion=direccion,
+                parentesco=parentesco,
+                colegio_id=current_user.colegio_id
+            )
             db.session.add(acudiente)
             db.session.commit()
-            flash(f"Acudiente '{nombre}' registrado correctamente", "success")
+
+            flash(f"✅ Acudiente '{nombre} {apellido}' registrado correctamente", "success")
             return redirect(url_for("colegio.lista_acudientes"))
+
         except Exception as e:
             db.session.rollback()
+            print(f"❌ ERROR AL REGISTRAR ACUDIENTE: {str(e)}")
             flash(f"Error al registrar acudiente: {str(e)}", "danger")
             return redirect(url_for("colegio.nuevo_acudiente"))
-    return render_template("acudientes/formulario_acudiente.html", acudiente=None, titulo="Nuevo Acudiente")
+
+    return render_template(
+        "acudientes/formulario_acudiente.html",
+        acudiente=None,
+        titulo="Nuevo Acudiente"
+    )
 
 
-@colegio_bp.route("/acudientes/<int:id>/editar", methods=["GET", "POST"])
+@colegio_bp.route("/acudientes/editar/<int:id>", methods=["GET", "POST"])
 @login_required
-@requiere_permiso('secretaria.editar_acudientes')
+@requiere_permiso_o_roles('secretaria.editar_acudientes', ('coordinador',))
 def editar_acudiente(id):
     from app.models.acudiente import Acudiente
+
     acudiente = Acudiente.query.filter_by(id=id, colegio_id=current_user.colegio_id).first_or_404()
+
     if request.method == "POST":
         try:
+            # ✅ CAPTURA SEGURA DE LOS 4 CAMPOS
             nombre = request.form.get("nombre", "").strip()
+            segundo_nombre = request.form.get("segundo_nombre", "").strip() or None
             apellido = request.form.get("apellido", "").strip()
+            segundo_apellido = request.form.get("segundo_apellido", "").strip() or None
+
             documento = request.form.get("documento", "").strip()
-            email = request.form.get("email", "").strip()
+            email = request.form.get("email", "").strip().lower()
             telefono = request.form.get("telefono", "").strip()
             direccion = request.form.get("direccion", "").strip()
             parentesco = request.form.get("parentesco", "").strip()
 
-            if not nombre or not email:
-                flash("Nombre y correo obligatorios", "danger")
-                return redirect(url_for("colegio.editar_acudiente", id=acudiente.id))
+            # Validaciones básicas
+            if not nombre or not apellido or not email:
+                flash("Nombre, Apellido y Email son obligatorios", "danger")
+                return redirect(url_for("colegio.editar_acudiente", id=id))
 
-            email_existente = Usuario.query.filter(Usuario.email == email, Usuario.id != acudiente.usuario_id).first()
-            if email_existente:
-                flash("Correo ya registrado", "danger")
-                return redirect(url_for("colegio.editar_acudiente", id=acudiente.id))
+            # Verificar duplicados excluyendo al actual
+            if Usuario.query.filter(Usuario.email == email, Usuario.id != acudiente.usuario_id).first():
+                flash("El correo electrónico ya está registrado por otro usuario", "danger")
+                return redirect(url_for("colegio.editar_acudiente", id=id))
 
-            if acudiente.usuario:
-                acudiente.usuario.nombre = nombre
-                acudiente.usuario.email = email
-
+            # ✅ ACTUALIZAR MODELO ACUDIENTE
             acudiente.nombre = nombre
+            acudiente.segundo_nombre = segundo_nombre
             acudiente.apellido = apellido
+            acudiente.segundo_apellido = segundo_apellido
             acudiente.documento = documento
             acudiente.email = email
             acudiente.telefono = telefono
             acudiente.direccion = direccion
             acudiente.parentesco = parentesco
+
+            # ✅ SINCRONIZAR CON USUARIO ASOCIADO
+            if acudiente.usuario:
+                u = acudiente.usuario
+                u.nombre = nombre
+                u.segundo_nombre = segundo_nombre
+                u.apellido = apellido
+                u.segundo_apellido = segundo_apellido
+                u.email = email
+
             db.session.commit()
-            flash("Acudiente actualizado correctamente", "success")
+
+            flash(f"✅ Acudiente '{nombre} {apellido}' actualizado correctamente", "success")
             return redirect(url_for("colegio.lista_acudientes"))
+
         except Exception as e:
             db.session.rollback()
-            flash(f"Error: {str(e)}", "danger")
-            return redirect(url_for("colegio.editar_acudiente", id=acudiente.id))
-    return render_template("acudientes/formulario_acudiente.html", acudiente=acudiente, titulo="Editar Acudiente")
+            print(f"❌ ERROR AL EDITAR ACUDIENTE: {str(e)}")
+            flash(f"Error al actualizar acudiente: {str(e)}", "danger")
+            return redirect(url_for("colegio.editar_acudiente", id=id))
+
+    return render_template(
+        "acudientes/formulario_acudiente.html",
+        acudiente=acudiente,
+        titulo="Editar Acudiente"
+    )
+
 
 
 @colegio_bp.route("/acudientes/<int:id>/eliminar", methods=["POST"])
 @login_required
-@requiere_permiso('secretaria.eliminar_acudientes')
+@requiere_permiso_o_roles('secretaria.eliminar_acudientes', ('coordinador',))
 def eliminar_acudiente(id):
     from app.models.acudiente import Acudiente
     acudiente = Acudiente.query.filter_by(id=id, colegio_id=current_user.colegio_id).first_or_404()
@@ -1833,19 +1943,25 @@ def plan_estudios():
                db.session.query(NivelMateria.materia_id).filter_by(nivel_educativo=nivel, activo=True).all()]
         return Materia.query.filter(Materia.id.in_(ids)).order_by(Materia.nombre).all() if ids else todas_materias
 
-    return render_template('colegio/plan_estudios.html',
-                           materias=todas_materias,
-                           materias_por_nivel=materias_por_nivel,
-                           grados_estandar=grados_estandar,
-                           grados_programas_especiales=grados_programas_especiales,
-                           grados_otras_modalidades=grados_otras_modalidades,
-                           plan_dict=plan_dict,
-                           materias_preescolar=get_std_materias('Preescolar'),
-                           materias_primaria=get_std_materias('Primaria'),
-                           materias_bachillerato=get_std_materias('Bachillerato'),
-                           materias_media=get_std_materias('Media'),
-                           materias_programas_especiales=materias_pe,  # CRÍTICO: Pasar esto al template
-                           materias_modalidades=materias_mod)
+    contexto = dict(
+        materias=todas_materias,
+        materias_por_nivel=materias_por_nivel,
+        grados_estandar=grados_estandar,
+        grados_programas_especiales=grados_programas_especiales,
+        grados_otras_modalidades=grados_otras_modalidades,
+        plan_dict=plan_dict,
+        materias_preescolar=get_std_materias('Preescolar'),
+        materias_primaria=get_std_materias('Primaria'),
+        materias_bachillerato=get_std_materias('Bachillerato'),
+        materias_media=get_std_materias('Media'),
+        materias_programas_especiales=materias_pe,  # CRÍTICO: Pasar esto al template
+        materias_modalidades=materias_mod,
+    )
+
+    if current_user.rol == 'coordinador':
+        contexto['layout'] = "coordinador/coordinador_base.html"
+
+    return render_template('colegio/plan_estudios.html', **contexto)
 
 @colegio_bp.route('/materias')
 @login_required
@@ -2491,109 +2607,184 @@ def lista_usuarios_operativos_ruta():
 @colegio_bp.route("/usuarios-operativos/nuevo", methods=["GET", "POST"])
 @login_required
 def nuevo_usuario_operativo_ruta():
-    rol_solicitado = request.form.get("rol", "").strip() or request.args.get("rol", "secretaria").strip()
-    if rol_solicitado not in ROLES_PERMITIDOS:
-        rol_solicitado = "secretaria"
+    rol = request.args.get("rol", "secretaria")
+    roles_validos = ["secretaria", "portero", "profesional_piar", "psicologo"]
 
-    # El admin siempre pasa. La secretaria necesita el permiso "crear_<rol>".
-    if not current_user.es_admin_colegio:
-        mapa_permisos_crear = {
-            "secretaria": "secretaria.crear_docentes",  # placeholder, la secretaria no se crea a sí misma
-            "portero": "secretaria.crear_porteros",
-            "profesional_piar": "secretaria.crear_profesional_piar",
-            "psicologo": "secretaria.crear_psicologos",
-        }
-        permiso_requerido = mapa_permisos_crear.get(rol_solicitado)
-        if not permiso_requerido or not tiene_permiso(current_user, permiso_requerido):
-            abort(403)
+    if rol not in roles_validos:
+        flash("Rol no válido", "danger")
+        return redirect(url_for("colegio.lista_usuarios_operativos_ruta"))
 
-    sedes = Sede.query.filter_by(
-        colegio_id=current_user.colegio_id,
-        activo=True,
-    ).order_by(Sede.nombre).all()
+    # 1. Cargar Sedes y definir Títulos
+    sedes = Sede.query.filter_by(colegio_id=current_user.colegio_id, activo=True).all()
+    titulos = {
+        "secretaria": "Nueva Secretaria",
+        "portero": "Nuevo Portero",
+        "profesional_piar": "Nuevo Profesional PIAR",
+        "psicologo": "Nuevo Psicólogo"
+    }
 
-    rol_default = request.args.get("rol", "secretaria")
-    if rol_default not in ROLES_PERMITIDOS:
-        rol_default = "secretaria"
+    # 2. Calcular Totales (para que las tarjetas del HTML no den error)
+    total_secretarias = Usuario.query.filter_by(colegio_id=current_user.colegio_id, rol="secretaria", is_active=True).count()
+    total_porteros = Usuario.query.filter_by(colegio_id=current_user.colegio_id, rol="portero", is_active=True).count()
+    total_profesional_piar = Usuario.query.filter_by(colegio_id=current_user.colegio_id, rol="profesional_piar", is_active=True).count()
+    total_psicologos = Usuario.query.filter_by(colegio_id=current_user.colegio_id, rol="psicologo", is_active=True).count()
 
     if request.method == "POST":
-        rol = request.form.get("rol", "").strip()
-        nombre = request.form.get("nombre", "").strip()
-        apellido = request.form.get("apellido", "").strip()
-        email = request.form.get("email", "").strip()
-        documento = request.form.get("documento", "").strip()
-        password = request.form.get("password", "").strip()
-        telefono = request.form.get("telefono", "").strip()
-        sede_id = request.form.get("sede_id", type=int)
-        confirmar_costo = request.form.get("confirmar_costo") == "1"
+        try:
+            # Captura segura de los 4 campos
+            nombre = request.form.get("nombre", "").strip()
+            segundo_nombre = request.form.get("segundo_nombre", "").strip() or None
+            apellido = request.form.get("apellido", "").strip()
+            segundo_apellido = request.form.get("segundo_apellido", "").strip() or None
 
-        if not password:
-            password = documento
+            documento = request.form.get("documento", "").strip()
+            email = request.form.get("email", "").strip().lower()
+            telefono = request.form.get("telefono", "").strip()
+            sede_id = request.form.get("sede_id", "").strip()
+            password = request.form.get("password", "").strip()
 
-        if len(password) < 6:
-            flash("La contraseña debe tener al menos 6 caracteres", "danger")
-            return redirect(url_for("colegio.nuevo_usuario_operativo_ruta", rol=rol))
+            # Validación estricta
+            if not all([nombre, apellido, documento, email, sede_id, password]):
+                flash("Todos los campos obligatorios deben estar completos.", "danger")
+                return render_template("colegio/formulario_usuario_operativo.html",
+                                       layout="colegio/colegio_base.html", usuario=None, titulo=titulos[rol],
+                                       rol_default=rol, sedes=sedes, edit_mode=False,
+                                       total_secretarias=total_secretarias, total_porteros=total_porteros,
+                                       total_profesional_piar=total_profesional_piar, total_psicologos=total_psicologos,
+                                       limite_sin_costo=3)
 
-        ok, mensaje, usuario = crear_usuario_operativo(
-            colegio_id=current_user.colegio_id,
-            rol=rol,
-            nombre=nombre,
-            apellido=apellido,
-            email=email,
-            documento=documento,
-            sede_id=sede_id,
-            telefono=telefono,
-            confirmar_costo=confirmar_costo,
-            password_override=password,
-        )
+            # Verificar duplicados
+            existente = Usuario.query.filter((Usuario.email == email) | (Usuario.documento == documento)).first()
+            if existente:
+                flash("El correo electrónico o el documento ya están registrados.", "danger")
+                return redirect(url_for("colegio.nuevo_usuario_operativo_ruta", rol=rol))
 
-        if not ok and mensaje.startswith("CONFIRMAR_COSTO:"):
-            _, actuales, limite = mensaje.split(":")
-            return render_template(
-                "colegio/confirmar_costo_usuario.html",
-                rol=rol,
+            # Crear usuario
+            nuevo_usuario = Usuario(
                 nombre=nombre,
+                segundo_nombre=segundo_nombre,
                 apellido=apellido,
-                email=email,
+                segundo_apellido=segundo_apellido,
                 documento=documento,
+                email=email,
                 telefono=telefono,
-                sede_id=sede_id,
-                actuales=int(actuales),
-                limite=int(limite),
+                password_hash=generate_password_hash(password),
+                rol=rol,
+                sede_id=int(sede_id),
+                colegio_id=current_user.colegio_id,
+                is_active=True,
+                is_approved=True
             )
 
-        if ok:
-            flash(mensaje, "success")
+            db.session.add(nuevo_usuario)
+            db.session.commit()
+
+            flash(f"✅ {titulos[rol]} registrado exitosamente", "success")
             return redirect(url_for("colegio.lista_usuarios_operativos_ruta"))
 
-        flash(mensaje, "danger")
-        return redirect(url_for("colegio.nuevo_usuario_operativo_ruta", rol=rol))
+        except Exception as e:
+            db.session.rollback()
+            print(f"ERROR AL CREAR USUARIO OPERATIVO: {str(e)}")
+            flash(f"Error técnico al registrar: {str(e)}", "danger")
 
-    return render_template(
-        "colegio/formulario_usuario_operativo.html",
-        usuario=None,
-        titulo="Nuevo Usuario Operativo",
-        rol_default=rol_default,
-        sedes=sedes,
-        layout=layout if 'layout' in locals() else None
-    )
+    # 3. Return final (cuando entras por primera vez o hay un error)
+    return render_template("colegio/formulario_usuario_operativo.html",
+                           layout="colegio/colegio_base.html", usuario=None, titulo=titulos[rol],
+                           rol_default=rol, sedes=sedes, edit_mode=False,
+                           total_secretarias=total_secretarias, total_porteros=total_porteros,
+                           total_profesional_piar=total_profesional_piar, total_psicologos=total_psicologos,
+                           limite_sin_costo=3)
 
 
-@colegio_bp.route("/usuarios-operativos/<int:usuario_id>/cambiar-estado", methods=["POST"])
+
+
+
+
+@colegio_bp.route("/dashboard/usuarios-operativos/<int:usuario_id>/editar", methods=["GET", "POST"])
 @login_required
-def cambiar_estado_usuario_operativo_ruta(usuario_id):
-    usuario_objetivo = Usuario.query.filter_by(id=usuario_id, colegio_id=current_user.colegio_id).first_or_404()
+def editar_usuario_operativo_ruta(usuario_id):
+    usuario = Usuario.query.filter_by(id=usuario_id, colegio_id=current_user.colegio_id).first_or_404()
+    sedes = Sede.query.filter_by(colegio_id=current_user.colegio_id, activo=True).all()
 
-    # El admin siempre pasa. La secretaria necesita el permiso "editar_<rol>".
+    # Determinar título según rol actual
+    titulos = {
+        "secretaria": "Editar Secretaria", "portero": "Editar Portero",
+        "profesional_piar": "Editar Profesional PIAR", "psicologo": "Editar Psicólogo"
+    }
+    titulo = titulos.get(usuario.rol, "Editar Usuario Operativo")
+
+    if request.method == "POST":
+        try:
+            # ✅ CAPTURA DE LOS 4 CAMPOS + DOCUMENTO Y TELEFONO
+            nombre = request.form.get("nombre", "").strip()
+            segundo_nombre = request.form.get("segundo_nombre", "").strip() or None
+            apellido = request.form.get("apellido", "").strip()
+            segundo_apellido = request.form.get("segundo_apellido", "").strip() or None
+
+            documento = request.form.get("documento", "").strip()
+            email = request.form.get("email", "").strip().lower()
+            telefono = request.form.get("telefono", "").strip()
+            sede_id = request.form.get("sede_id")
+            is_active = request.form.get("activo") == "on"
+
+            # Lógica para cambio de contraseña
+            cambiar_password = request.form.get("cambiar_password") == "on"
+            nuevo_documento = request.form.get("nuevo_documento", "").strip()
+
+            # Validaciones básicas
+            if not nombre or not apellido or not email or not sede_id:
+                flash("Nombre, Apellido, Email y Sede son obligatorios", "danger")
+                return render_template("colegio/formulario_usuario_operativo.html",
+                                       layout="colegio/colegio_base.html", usuario=usuario, titulo=titulo,
+                                       rol_default=usuario.rol, sedes=sedes, edit_mode=True)
+
+            # Verificar duplicados de email (excluyendo al usuario actual)
+            if Usuario.query.filter(Usuario.email == email, Usuario.id != usuario.id).first():
+                flash("El correo electrónico ya está registrado por otro usuario", "danger")
+                return redirect(url_for("colegio.editar_usuario_operativo_ruta", usuario_id=usuario.id))
+
+            # ✅ ACTUALIZACIÓN EXPLÍCITA DE TODOS LOS CAMPOS EN EL MODELO USUARIO
+            usuario.nombre = nombre
+            usuario.segundo_nombre = segundo_nombre
+            usuario.apellido = apellido
+            usuario.segundo_apellido = segundo_apellido
+            usuario.documento = documento if documento else None
+            usuario.email = email
+            usuario.telefono = telefono if telefono else None
+            usuario.sede_id = int(sede_id) if sede_id else None
+            usuario.is_active = is_active
+
+            # Manejo de cambio de contraseña/documento
+            if cambiar_password and nuevo_documento:
+                # Verificar que el nuevo documento no exista en otro usuario
+                if Usuario.query.filter(Usuario.documento == nuevo_documento, Usuario.id != usuario.id).first():
+                    flash("El nuevo documento ya está registrado", "danger")
+                    return redirect(url_for("colegio.editar_usuario_operativo_ruta", usuario_id=usuario.id))
+
+                usuario.documento = nuevo_documento
+                usuario.password_hash = generate_password_hash(nuevo_documento)
+                flash("✅ Contraseña reseteada con el nuevo documento", "info")
+
+            db.session.commit()
+            flash(f"✅ {titulo.split()[1]} actualizado correctamente", "success")  # Extrae el rol del título
+            return redirect(url_for("colegio.lista_usuarios_operativos_ruta"))
+
+        except Exception as e:
+            db.session.rollback()
+            print(f"ERROR AL EDITAR USUARIO OPERATIVO: {str(e)}")
+            import traceback;
+            traceback.print_exc()
+            flash(f"Error técnico al actualizar: {str(e)}", "danger")
+
+    return render_template("colegio/formulario_usuario_operativo.html",
+                           layout="colegio/colegio_base.html", usuario=usuario, titulo=titulo,
+                           rol_default=usuario.rol, sedes=sedes, edit_mode=True)
+
+@colegio_bp.route("/usuarios-operativos/<int:usuario_id>/eliminar", methods=["POST"])
+@login_required
+def eliminar_usuario_operativo_ruta(usuario_id):
     if not current_user.es_admin_colegio:
-        mapa_permisos_editar = {
-            "portero": "secretaria.editar_porteros",
-            "profesional_piar": "secretaria.editar_profesional_piar",
-            "psicologo": "secretaria.editar_psicologos",
-        }
-        permiso_requerido = mapa_permisos_editar.get(usuario_objetivo.rol)
-        if not permiso_requerido or not tiene_permiso(current_user, permiso_requerido):
-            abort(403)
+        abort(403)
 
     usuario = Usuario.query.filter_by(
         id=usuario_id,
@@ -2601,86 +2792,28 @@ def cambiar_estado_usuario_operativo_ruta(usuario_id):
     ).first_or_404()
 
     if usuario.rol not in ROLES_PERMITIDOS:
-        flash("Este usuario no es un usuario operativo válido", "danger")
+        flash("Este usuario no es un usuario operativo", "danger")
+        return redirect(url_for("colegio.lista_usuarios_operativos_ruta"))
+
+    if usuario.id == current_user.id:
+        flash("No puedes eliminar tu propio usuario", "danger")
         return redirect(url_for("colegio.lista_usuarios_operativos_ruta"))
 
     try:
-        usuario.is_active = not usuario.is_active
+        PermisoUsuario.query.filter_by(usuario_id=usuario.id).delete(
+            synchronize_session=False
+        )
+        db.session.delete(usuario)
         db.session.commit()
-        estado = "activado" if usuario.is_active else "desactivado"
-        flash(f"Usuario {estado} correctamente", "success" if usuario.is_active else "warning")
-    except Exception as e:
+        flash("Usuario operativo eliminado correctamente", "success")
+    except Exception:
         db.session.rollback()
-        flash(f"Error: {str(e)}", "danger")
+        flash("No se pudo eliminar el usuario operativo", "danger")
 
     return redirect(url_for("colegio.lista_usuarios_operativos_ruta"))
 
 
-@colegio_bp.route("/usuarios-operativos/<int:usuario_id>/editar", methods=["GET", "POST"])
-@login_required
-def editar_usuario_operativo_ruta(usuario_id):
-    usuario_objetivo = Usuario.query.filter_by(id=usuario_id, colegio_id=current_user.colegio_id).first_or_404()
 
-    # El admin siempre pasa. La secretaria necesita el permiso "editar_<rol>".
-    if not current_user.es_admin_colegio:
-        mapa_permisos_editar = {
-            "portero": "secretaria.editar_porteros",
-            "profesional_piar": "secretaria.editar_profesional_piar",
-            "psicologo": "secretaria.editar_psicologos",
-        }
-        permiso_requerido = mapa_permisos_editar.get(usuario_objetivo.rol)
-        if not permiso_requerido or not tiene_permiso(current_user, permiso_requerido):
-            abort(403)
-
-    usuario = Usuario.query.filter_by(
-        id=usuario_id,
-        colegio_id=current_user.colegio_id,
-    ).first_or_404()
-
-    if usuario.rol not in ROLES_PERMITIDOS:
-        flash("Este usuario no es un usuario operativo válido", "danger")
-        return redirect(url_for("colegio.lista_usuarios_operativos_ruta"))
-
-    sedes = Sede.query.filter_by(
-        colegio_id=current_user.colegio_id,
-        activo=True,
-    ).order_by(Sede.nombre).all()
-
-    if request.method == "POST":
-        nombre = request.form.get("nombre", "").strip()
-        apellido = request.form.get("apellido", "").strip()
-        email = request.form.get("email", "").strip()
-        sede_id = request.form.get("sede_id", type=int)
-        activo = request.form.get("activo") == "on"
-        cambiar_password = request.form.get("cambiar_password") == "on"
-        nuevo_documento = request.form.get("nuevo_documento", "").strip()
-
-        ok, mensaje, _ = editar_usuario_operativo(
-            colegio_id=current_user.colegio_id,
-            usuario_id=usuario.id,
-            nombre=nombre,
-            apellido=apellido,
-            email=email,
-            sede_id=sede_id,
-            activo=activo,
-            cambiar_password=cambiar_password,
-            nuevo_documento=nuevo_documento if cambiar_password else None,
-        )
-
-        if ok:
-            flash(mensaje, "success")
-            return redirect(url_for("colegio.lista_usuarios_operativos_ruta"))
-
-        flash(mensaje, "danger")
-        return redirect(url_for("colegio.editar_usuario_operativo_ruta", usuario_id=usuario.id))
-
-    return render_template(
-        "colegio/formulario_usuario_operativo.html",
-        usuario=usuario,
-        titulo="Editar Usuario Operativo",
-        rol_default=usuario.rol,
-        sedes=sedes,
-    )
 
 
 # ════════════════════════════════════════════════════════════════
@@ -2745,21 +2878,66 @@ def editar_permisos_usuario_ruta(usuario_id):
     )
 
 
-@colegio_bp.route("/permisos/imprimir/<int:id>")
+from weasyprint import HTML
+from flask import make_response
+
+
+@colegio_bp.route("/permiso/ver-planilla/<int:id>")
+@login_required
+def ver_planilla_admin(id):
+    # Buscamos el permiso
+    permiso = Permiso.query.filter_by(id=id, colegio_id=current_user.colegio_id).first_or_404()
+    docente = permiso.docente
+
+    # Renderizamos la misma plantilla que usa el docente (para verla en pantalla)
+    return render_template("docentes/planilla_permiso_pdf.html", permiso=permiso, docente=docente)
+
+
+@colegio_bp.route("/permiso/imprimir-pdf/<int:id>")
 @login_required
 def imprimir_permiso_admin(id):
-    from app.models.permiso import Permiso
-    from app.utils.pdf_generator import generar_pdf_permiso
-
+    # Buscamos el permiso
     permiso = Permiso.query.filter_by(id=id, colegio_id=current_user.colegio_id).first_or_404()
-    pdf_buffer = generar_pdf_permiso(permiso)
+    docente = permiso.docente
 
-    return send_file(
-        pdf_buffer,
-        mimetype='application/pdf',
-        as_attachment=False,
-        download_name=f'permiso_{permiso.id}.pdf'
+    # ✅ EXTRAER DATOS DEL SOLICITANTE (DOCENTE QUE PIDIÓ EL PERMISO)
+    sol_nombre = getattr(docente, 'nombre', '') or ''
+    sol_seg_nom = getattr(docente, 'segundo_nombre', '') or ''
+    sol_apellido = getattr(docente, 'apellido', '') or ''
+    sol_seg_ape = getattr(docente, 'segundo_apellido', '') or ''
+    sol_doc = getattr(docente, 'documento', '') or 'N/A'
+
+    # ✅ FIRMAS (Seguras contra None)
+    firma_sol = f"{sol_nombre} {sol_seg_nom} {sol_apellido} {sol_seg_ape}".strip()
+    firma_rect = f"{getattr(current_user, 'nombre', '') or ''} {getattr(current_user, 'apellido', '') or ''}".strip() or 'Rector(a)'
+
+    # ✅ FECHA ACTUAL PARA EL PIE DE PÁGINA
+    from datetime import datetime as dt
+    now = dt.now()
+
+    # Renderizamos la plantilla con TODAS las variables que necesita
+    html_content = render_template(
+        "docentes/planilla_permiso_pdf.html",
+        permiso=permiso,
+        docente=docente,
+        sol_nombre=sol_nombre,
+        sol_seg_nom=sol_seg_nom,
+        sol_apellido=sol_apellido,
+        sol_seg_ape=sol_seg_ape,
+        sol_doc=sol_doc,
+        firma_sol=firma_sol,
+        firma_rect=firma_rect,
+        now=now
     )
+
+    pdf = HTML(string=html_content, base_url=request.url_root).write_pdf()
+
+    response = make_response(pdf)
+    response.headers['Content-Type'] = 'application/pdf'
+    response.headers['Content-Disposition'] = f'inline; filename=permiso_{id}.pdf'
+    return response
+
+
 
 
 @colegio_bp.route('/configuracion-recuperacion', methods=['GET', 'POST'])
@@ -2791,3 +2969,151 @@ def configuracion_recuperacion():
         return redirect(url_for('colegio.configuracion_recuperacion'))
 
     return render_template('colegio/configuracion_recuperacion.html', colegio=colegio)
+
+
+@colegio_bp.route("/dashboard/usuarios-operativos/<int:usuario_id>/cambiar-estado", methods=["POST"])
+@login_required
+def cambiar_estado_usuario_operativo(usuario_id):
+    """Activa o desactiva un usuario operativo"""
+    usuario = Usuario.query.filter_by(id=usuario_id, colegio_id=current_user.colegio_id).first_or_404()
+    usuario.is_active = not usuario.is_active
+    db.session.commit()
+
+    estado_texto = "activado" if usuario.is_active else "desactivado"
+    flash(f"Usuario {estado_texto} correctamente", "success")
+    return redirect(url_for("colegio.lista_usuarios_operativos_ruta"))
+
+
+# ==========================================================
+# ALERTAS DE IMPRESIÓN PARA SECRETARÍA (VERSIÓN FINAL CORREGIDA)
+# ==========================================================
+
+@colegio_bp.route("/alertas-impresion")
+@login_required
+def alertas_impresion():
+    """Panel exclusivo para secretaría/coordinador: muestra observadores pendientes de imprimir"""
+    if current_user.rol not in ['secretaria', 'coordinador', 'admin_colegio']:
+        abort(403)
+
+    consulta = Alerta.query.join(Estudiante, Alerta.estudiante_id == Estudiante.id).filter(
+        Estudiante.colegio_id == current_user.colegio_id,
+        Alerta.tipo == 'IMPRESION_OBSERVADOR',
+        Alerta.atendida == False
+    )
+    sede_id = session.get('sede_actual_id')
+    if sede_id and current_user.rol == 'coordinador':
+        consulta = consulta.filter(Estudiante.sede_id == sede_id)
+    alertas_pendientes = consulta.order_by(Alerta.fecha_creacion.desc()).all()
+
+    import re
+    for alerta in alertas_pendientes:
+        match = re.search(r'ID_NOVEDAD:(\d+)', alerta.descripcion or '')
+        alerta.novedad_id_extraido = int(match.group(1)) if match else None
+
+    return render_template(
+        "colegio/alertas_impresion.html",
+        alertas=alertas_pendientes
+    )
+
+
+@colegio_bp.route("/alerta/marcar-atendida/<int:alerta_id>", methods=["POST"])
+@login_required
+def marcar_alerta_atendida(alerta_id):
+    """Marca una alerta como atendida (impresa)"""
+    if current_user.rol not in ['secretaria', 'coordinador', 'admin_colegio']:
+        abort(403)
+
+    alerta = Alerta.query.get_or_404(alerta_id)
+    if alerta.estudiante.colegio_id != current_user.colegio_id:
+        abort(403)
+
+    alerta.atendida = True
+    alerta.fecha_atencion = datetime.now()
+    alerta.atendida_por = current_user.id
+    db.session.commit()
+
+    flash("✅ Alerta marcada como impresa.", "success")
+    return redirect(url_for('colegio.alertas_impresion'))
+
+
+@colegio_bp.route("/marcar-e-imprimir/<int:alerta_id>", methods=["POST"])
+@login_required
+def marcar_e_imprimir(alerta_id):
+    """Marca la alerta como atendida y redirige al PDF del observador."""
+    if current_user.rol not in ['secretaria', 'coordinador', 'admin_colegio']:
+        abort(403)
+
+    alerta = Alerta.query.get_or_404(alerta_id)
+
+    if alerta.estudiante.colegio_id != current_user.colegio_id:
+        abort(403)
+
+    alerta.atendida = True
+    alerta.fecha_atencion = datetime.now()
+    alerta.atendida_por = current_user.id
+    db.session.commit()
+
+    import re
+    match = re.search(r'ID_NOVEDAD:(\d+)', alerta.descripcion or '')
+    novedad_id = int(match.group(1)) if match else None
+
+    # ✅ Petición AJAX: responder JSON y no redirigir
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return jsonify({"status": "ok", "message": "Alerta marcada"})
+
+    # Fallback sin JS: redirigir al PDF
+    return redirect(url_for(
+        'docente.observador_pdf',
+        estudiante_id=alerta.estudiante_id,
+        novedad_id=novedad_id
+    ))
+
+
+@colegio_bp.route("/observador/imprimir-pdf/<int:estudiante_id>")
+@login_required
+def imprimir_observador_secretaria(estudiante_id):
+    """Permite a la secretaria imprimir el observador oficial sin ser docente"""
+    if current_user.rol not in ['secretaria', 'coordinador', 'admin_colegio']:
+        abort(403)
+
+    import re
+
+    # 1. Intentar obtener el ID de la novedad desde la URL
+    novedad_id = request.args.get('novedad_id', type=int)
+
+    # 2. Si no viene, parsearlo desde la alerta de impresión del estudiante
+    if not novedad_id:
+        alerta = Alerta.query.filter(
+            Alerta.estudiante_id == estudiante_id,
+            Alerta.tipo == 'IMPRESION_OBSERVADOR',
+            Alerta.descripcion.ilike('%ID_NOVEDAD:%')
+        ).order_by(Alerta.fecha_creacion.desc()).first()
+
+        if alerta:
+            match = re.search(r'ID_NOVEDAD:(\d+)', alerta.descripcion or '')
+            novedad_id = int(match.group(1)) if match else None
+
+    return redirect(url_for(
+        'docente.observador_pdf',
+        estudiante_id=estudiante_id,
+        novedad_id=novedad_id
+    ))
+
+
+@colegio_bp.app_context_processor
+def inject_alertas_count():
+    """Inyecta el conteo de alertas de impresión pendientes del colegio del usuario."""
+    if (
+        current_user.is_authenticated
+        and current_user.rol in ['secretaria', 'coordinador', 'admin_colegio']
+        and current_user.colegio_id
+    ):
+        count = Alerta.query.join(Estudiante).filter(
+            Estudiante.colegio_id == current_user.colegio_id,
+            Alerta.tipo == 'IMPRESION_OBSERVADOR',
+            Alerta.activa == True,
+            Alerta.atendida == False
+        ).count()
+        return dict(alertas_pendientes_count=count)
+
+    return dict(alertas_pendientes_count=0)

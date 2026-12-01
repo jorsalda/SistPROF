@@ -1,0 +1,103 @@
+{% extends "secretaria/secretaria_base.html" %}
+
+{% block colegio_page_title %}Alertas de Impresión{% endblock %}
+
+{% block colegio_content %}
+<div class="container-fluid px-4 py-4">
+
+    <!-- Encabezado -->
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2 class="fw-bold mb-1">
+                <i class="bi bi-printer text-primary me-2"></i>
+                Alertas de Impresión
+            </h2>
+            <p class="text-muted mb-0">Gestione las alertas de observadores pendientes por imprimir</p>
+        </div>
+        <a href="{{ url_for('secretaria.dashboard') }}" class="btn btn-outline-secondary">
+            <i class="bi bi-arrow-left me-2"></i>Volver al Dashboard
+        </a>
+    </div>
+
+    <!-- Alertas Flash -->
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+                <div class="alert alert-{{ category }} alert-dismissible fade show rounded-3 mb-4">
+                    {{ message }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                </div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    <!-- Lista de Alertas -->
+    <div class="row g-3">
+        {% if alertas %}
+            {% for alerta in alertas %}
+            <div class="col-12">
+                <div class="card border-0 shadow-sm rounded-4">
+                    <!-- Cabecera de la Tarjeta -->
+                    <div class="card-header bg-white border-bottom-0 pt-3 pb-0 d-flex justify-content-between align-items-center">
+                        <div class="d-flex align-items-center">
+                            <!-- Icono de alerta -->
+                            <div class="bg-primary text-white rounded-circle d-flex align-items-center justify-content-center me-3" style="width: 45px; height: 45px;">
+                                <i class="bi bi-file-earmark-text fs-5"></i>
+                            </div>
+                            <div>
+                                <h6 class="mb-0 fw-bold">Alerta de Impresión</h6>
+                                <small class="text-muted">
+                                    <i class="bi bi-calendar-event me-1"></i>
+                                    {{ alerta.fecha_creacion.strftime('%d/%m/%Y a las %H:%M') }}
+                                </small>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Cuerpo de la Tarjeta -->
+                    <div class="card-body">
+                        <div class="p-3 bg-light rounded-3 mb-3 border-start border-4 border-primary">
+                            <p class="mb-0 text-dark" style="white-space: pre-wrap;">{{ alerta.descripcion }}</p>
+                        </div>
+
+                        <div class="d-flex justify-content-end gap-2 mt-3">
+                            {% set partes = alerta.descripcion.split('ID_NOVEDAD:') %}
+                            {% if partes|length > 1 %}
+                                {% set id_novedad = partes[1].split(' |')[0] %}
+
+                                <form method="POST" action="{{ url_for('colegio.marcar_e_imprimir', alerta_id=alerta.id) }}" target="_blank" class="m-0">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                                    <button type="submit" class="btn btn-primary rounded-pill px-4">
+                                        <i class="bi bi-printer me-2"></i> Imprimir PDF
+                                    </button>
+                                </form>
+                            {% else %}
+                                <span class="text-muted small align-self-center me-3">ID de novedad no encontrado</span>
+                            {% endif %}
+
+                            <form action="{{ url_for('secretaria.marcar_alerta_atendida', alerta_id=alerta.id) }}" method="POST" class="m-0">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                                <button type="submit" class="btn btn-success rounded-pill px-4">
+                                    <i class="bi bi-check-circle me-2"></i> Marcar Impresa
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        {% else %}
+            <!-- Estado Vacío -->
+            <div class="col-12">
+                <div class="card border-0 shadow-sm rounded-4 py-5 text-center">
+                    <div class="card-body py-5">
+                        <i class="bi bi-check2-circle text-success" style="font-size: 4rem;"></i>
+                        <h4 class="mt-3 fw-bold text-muted">¡Todo al día!</h4>
+                        <p class="text-muted mb-0">No hay alertas de impresión pendientes en este momento.</p>
+                    </div>
+                </div>
+            </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

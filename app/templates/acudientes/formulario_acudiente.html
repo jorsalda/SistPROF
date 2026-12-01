@@ -61,9 +61,9 @@
                     <form method="POST">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
-                        <!-- FILA 1: Nombre, Apellido y Documento (3 columnas) -->
+                        <!-- FILA 1: LOS 4 CAMPOS DE NOMBRE (4 columnas) -->
                         <div class="row g-4 mb-4">
-                            <div class="col-md-4">
+                            <div class="col-md-3">
                                 <label class="form-label fw-semibold">
                                     Nombre <span class="text-danger">*</span>
                                 </label>
@@ -76,12 +76,29 @@
                                            id="nombre"
                                            class="form-control border-start-0 ps-0 form-control-lg"
                                            placeholder="Ej: María"
-                                           value="{{ acudiente.nombre.split(' ')[0] if acudiente and acudiente.nombre else '' }}"
+                                           value="{{ acudiente.nombre if acudiente else '' }}"
                                            required>
                                 </div>
                             </div>
 
-                            <div class="col-md-4">
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold">
+                                    Segundo Nombre
+                                </label>
+                                <div class="input-group">
+                                    <span class="input-group-text bg-light border-end-0">
+                                        <i class="bi bi-person text-muted"></i>
+                                    </span>
+                                    <input type="text"
+                                           name="segundo_nombre"
+                                           id="segundo_nombre"
+                                           class="form-control border-start-0 ps-0 form-control-lg"
+                                           placeholder="Opcional"
+                                           value="{{ acudiente.segundo_nombre if acudiente and acudiente.segundo_nombre else '' }}">
+                                </div>
+                            </div>
+
+                            <div class="col-md-3">
                                 <label class="form-label fw-semibold">
                                     Apellido <span class="text-danger">*</span>
                                 </label>
@@ -94,12 +111,32 @@
                                            id="apellido"
                                            class="form-control border-start-0 ps-0 form-control-lg"
                                            placeholder="Ej: González"
-                                           value="{{ ' '.join(acudiente.nombre.split(' ')[1:]) if acudiente and acudiente.nombre else '' }}"
+                                           value="{{ acudiente.apellido if acudiente and acudiente.apellido else '' }}"
                                            required>
                                 </div>
                             </div>
 
-                            <div class="col-md-4">
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold">
+                                    Segundo Apellido
+                                </label>
+                                <div class="input-group">
+                                    <span class="input-group-text bg-light border-end-0">
+                                        <i class="bi bi-person text-muted"></i>
+                                    </span>
+                                    <input type="text"
+                                           name="segundo_apellido"
+                                           id="segundo_apellido"
+                                           class="form-control border-start-0 ps-0 form-control-lg"
+                                           placeholder="Ej: Pérez"
+                                           value="{{ acudiente.segundo_apellido if acudiente and acudiente.segundo_apellido else '' }}">
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- FILA 1b: DOCUMENTO -->
+                        <div class="row g-4 mb-4">
+                            <div class="col-md-6">
                                 <label class="form-label fw-semibold">
                                     Documento de identidad <span class="text-danger">*</span>
                                 </label>

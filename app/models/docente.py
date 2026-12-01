@@ -4,17 +4,32 @@ from datetime import datetime
 
 class Docente(db.Model):
     __tablename__ = "docentes"
-    __table_args__ = {'extend_existing': True}
+    __table_args__ = (
+        db.Index('idx_docentes_colegio', 'colegio_id'),
+        db.Index('idx_docentes_sede', 'sede_id'),
+        db.Index('idx_docentes_documento', 'documento'),
+        db.Index('idx_docentes_email', 'email'),
+        db.UniqueConstraint('documento', name='uq_docentes_documento'),
+        {'extend_existing': True}
+    )
 
     # ========== COLUMNAS ==========
     id = db.Column(db.Integer, primary_key=True)
     nombre = db.Column(db.String(100), nullable=False)
+
+    # ✅ NUEVO CAMPO
+    segundo_nombre = db.Column(db.String(100), nullable=True)
+
     apellido = db.Column(db.String(100), nullable=True)  # ✅ NUEVO
-    documento = db.Column(db.String(20), nullable=True)
+
+    # ✅ NUEVO CAMPO
+    segundo_apellido = db.Column(db.String(100), nullable=True)
+
+    documento = db.Column(db.String(20), nullable=False)
     telefono = db.Column(db.String(20), nullable=True)
-    email = db.Column(db.String(120), nullable=True)
+    email = db.Column(db.String(120), nullable=False)
     direccion = db.Column(db.String(200), nullable=True)  # ✅ NUEVO
-    activo = db.Column(db.Boolean, default=True)
+    activo = db.Column(db.Boolean, nullable=False, default=True, server_default=db.text('true'))
     fecha_creacion = db.Column(db.DateTime, default=datetime.now)
 
     # ========== CLAVES FORÁNEAS ==========
@@ -90,13 +105,12 @@ class Docente(db.Model):
         cascade="all, delete-orphan"
     )
 
-    # ✅ NUEVO: Método para obtener nombre completo
+    # ✅ MÉTODO ACTUALIZADO
     @property
     def nombre_completo(self):
-        """Retorna el nombre completo del docente"""
-        if self.apellido:
-            return f"{self.nombre} {self.apellido}"
-        return self.nombre
+        """Retorna el nombre completo del docente con los 4 campos"""
+        partes = [self.nombre, self.segundo_nombre, self.apellido, self.segundo_apellido]
+        return " ".join([p for p in partes if p])
 
     def __repr__(self):
         return f'<Docente {self.nombre_completo}>'

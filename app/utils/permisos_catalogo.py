@@ -113,6 +113,12 @@ SECRETARIA_EDITAR_CARGA = 'secretaria.editar_carga_academica'
 SECRETARIA_VER_PERMISOS_DOCENTES = 'secretaria.ver_permisos_docentes'
 SECRETARIA_CREAR_PERMISOS_DOCENTES = 'secretaria.crear_permisos_docentes'
 
+# NUEVA VARIABLE PARA EL OBSERVADOR
+SECRETARIA_IMPRIMIR_OBSERVADORES = 'secretaria.imprimir_observadores'
+
+# IMPRESIÓN DE PERMISOS DOCENTES
+SECRETARIA_IMPRIMIR_PERMISOS_DOCENTES = 'secretaria.imprimir_permisos_docentes'
+
 # CATALOGO COMPLETO (para UI y validaciones)
 # ─────────────────────────────────────────────────────────────
 
@@ -384,6 +390,18 @@ CATALOGO = {
         'titulo': 'Crear Permisos de Docentes',
         'descripcion': 'Permite registrar permisos laborales.',
         'grupo': 'Secretaría · Permisos Docentes',
+    },
+    SECRETARIA_IMPRIMIR_PERMISOS_DOCENTES: {
+        'titulo': 'Imprimir Permisos Docentes',
+        'descripcion': 'Permite imprimir permisos docentes autorizados',
+        'grupo': 'Secretaría · Permisos Docentes',
+    },
+
+    # Observador (NUEVO)
+    SECRETARIA_IMPRIMIR_OBSERVADORES: {
+        'titulo': 'Imprimir Observadores',
+        'descripcion': 'Permite ver y descargar los observadores de convivencia enviados por los docentes.',
+        'grupo': 'Secretaría · Observador',
     },
 }
 

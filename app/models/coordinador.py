@@ -17,14 +17,22 @@ class Coordinador(db.Model):
 
     sede_id = db.Column(db.Integer, nullable=False)
 
+    # ✅ NOMBRES COMPLETOS
+    nombre = db.Column(db.String(100), nullable=True)
+
+    segundo_nombre = db.Column(db.String(100), nullable=True)
+
+    apellido = db.Column(db.String(100), nullable=True)
+
+    segundo_apellido = db.Column(db.String(100), nullable=True)
+
     # ✅ ESTE CAMPO YA EXISTE - NO SE DEBE QUITAR
     cargo = db.Column(db.String(100), nullable=True)
 
     # ✅ CAMPOS NUEVOS A AGREGAR
     documento = db.Column(db.String(20), nullable=True)
     telefono = db.Column(db.String(20), nullable=True)
-    direccion = db.Column(db.String(255), nullable=True)  # ✅ NUEVO CAMPO DIRECCIÓN
-    apellido = db.Column(db.String(100), nullable=True)   # ✅ NUEVO CAMPO APELLIDO
+    direccion = db.Column(db.String(255), nullable=True)
 
     __table_args__ = (
         db.ForeignKeyConstraint(["colegio_id"], ["colegios.id"]),
@@ -51,5 +59,12 @@ class Coordinador(db.Model):
         overlaps="colegio,coordinadores"
     )
 
+    # ✅ MÉTODO PARA NOMBRE COMPLETO
+    @property
+    def nombre_completo(self):
+        """Retorna el nombre completo del coordinador con los 4 campos"""
+        partes = [self.nombre, self.segundo_nombre, self.apellido, self.segundo_apellido]
+        return " ".join([p for p in partes if p])
+
     def __repr__(self):
-        return f"<Coordinador {self.id}>"
+        return f"<Coordinador {self.nombre_completo}>"

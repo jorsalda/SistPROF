@@ -16,18 +16,6 @@
         </a>
     </div>
 
-    <!-- Mensajes Flash -->
-    {% with messages = get_flashed_messages(with_categories=true) %}
-        {% if messages %}
-            {% for category, message in messages %}
-                <div class="alert alert-{{ category }} alert-dismissible fade show rounded-3">
-                    {{ message }}
-                    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-                </div>
-            {% endfor %}
-        {% endif %}
-    {% endwith %}
-
     <!-- Formulario Principal -->
     <form method="POST" id="formPlanEstudios">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

@@ -55,11 +55,11 @@
                     <form method="POST" action="{{ url_for('colegio.editar_coordinador', coordinador_id=coordinador.id) }}">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
-                        <!-- FILA 1: Nombre y Documento -->
+                        <!-- ✅ FILA 1: LOS 4 CAMPOS DE NOMBRE (CORREGIDO) -->
                         <div class="row g-4 mb-4">
-                            <div class="col-md-6">
+                            <div class="col-md-3">
                                 <label class="form-label fw-semibold">
-                                    Nombre completo <span class="text-danger">*</span>
+                                    Nombre <span class="text-danger">*</span>
                                 </label>
                                 <div class="input-group">
                                     <span class="input-group-text bg-light border-end-0">
@@ -73,6 +73,55 @@
                                 </div>
                             </div>
 
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold">
+                                    Segundo Nombre
+                                </label>
+                                <div class="input-group">
+                                    <span class="input-group-text bg-light border-end-0">
+                                        <i class="bi bi-person text-muted"></i>
+                                    </span>
+                                    <input type="text"
+                                           name="segundo_nombre"
+                                           class="form-control border-start-0 ps-0 form-control-lg"
+                                           value="{{ coordinador.usuario.segundo_nombre if coordinador.usuario and coordinador.usuario.segundo_nombre else '' }}">
+                                </div>
+                            </div>
+
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold">
+                                    Apellido <span class="text-danger">*</span>
+                                </label>
+                                <div class="input-group">
+                                    <span class="input-group-text bg-light border-end-0">
+                                        <i class="bi bi-person-vcard text-muted"></i>
+                                    </span>
+                                    <input type="text"
+                                           name="apellido"
+                                           class="form-control border-start-0 ps-0 form-control-lg"
+                                           value="{{ coordinador.apellido if coordinador.apellido else '' }}"
+                                           required>
+                                </div>
+                            </div>
+
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold">
+                                    Segundo Apellido
+                                </label>
+                                <div class="input-group">
+                                    <span class="input-group-text bg-light border-end-0">
+                                        <i class="bi bi-person-vcard text-muted"></i>
+                                    </span>
+                                    <input type="text"
+                                           name="segundo_apellido"
+                                           class="form-control border-start-0 ps-0 form-control-lg"
+                                           value="{{ coordinador.usuario.segundo_apellido if coordinador.usuario and coordinador.usuario.segundo_apellido else '' }}">
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- FILA 2: Documento y Email (ORIGINAL INTACTO) -->
+                        <div class="row g-4 mb-4">
                             <div class="col-md-6">
                                 <label class="form-label fw-semibold">
                                     Documento de identidad
@@ -85,24 +134,6 @@
                                            name="documento"
                                            class="form-control border-start-0 ps-0 form-control-lg"
                                            value="{{ coordinador.documento or '' }}">
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- FILA 2: Teléfono y Email -->
-                        <div class="row g-4 mb-4">
-                            <div class="col-md-6">
-                                <label class="form-label fw-semibold">
-                                    Teléfono
-                                </label>
-                                <div class="input-group">
-                                    <span class="input-group-text bg-light border-end-0">
-                                        <i class="bi bi-telephone text-muted"></i>
-                                    </span>
-                                    <input type="tel"
-                                           name="telefono"
-                                           class="form-control border-start-0 ps-0 form-control-lg"
-                                           value="{{ coordinador.telefono or '' }}">
                                 </div>
                             </div>
 
@@ -123,8 +154,23 @@
                             </div>
                         </div>
 
-                        <!-- FILA 3: Sede y Estado -->
+                        <!-- FILA 3: Teléfono y Sede (ORIGINAL INTACTO) -->
                         <div class="row g-4 mb-4">
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">
+                                    Teléfono
+                                </label>
+                                <div class="input-group">
+                                    <span class="input-group-text bg-light border-end-0">
+                                        <i class="bi bi-telephone text-muted"></i>
+                                    </span>
+                                    <input type="tel"
+                                           name="telefono"
+                                           class="form-control border-start-0 ps-0 form-control-lg"
+                                           value="{{ coordinador.telefono or '' }}">
+                                </div>
+                            </div>
+
                             <div class="col-md-6">
                                 <label class="form-label fw-semibold">
                                     Sede asignada <span class="text-danger">*</span>
@@ -144,7 +190,10 @@
                                     </select>
                                 </div>
                             </div>
+                        </div>
 
+                        <!-- Estado de la cuenta (ORIGINAL INTACTO) -->
+                        <div class="row g-4 mb-4">
                             <div class="col-md-6">
                                 <label class="form-label fw-semibold">
                                     Estado de la cuenta
@@ -163,7 +212,7 @@
                             </div>
                         </div>
 
-                        <!-- Información Adicional -->
+                        <!-- Información Adicional (ORIGINAL INTACTO) -->
                         <div class="alert alert-info rounded-3 mb-4">
                             <div class="d-flex">
                                 <div class="flex-shrink-0">
@@ -173,14 +222,14 @@
                                     <strong>Información importante</strong><br>
                                     <small>
                                         • Para cambiar la contraseña, use la opción <strong>"Cambiar contraseña"</strong> en la lista de coordinadores.<br>
-                                        • El cargo se asigna automáticamente como <strong>"Coordinador Académico</strong>".<br>
+                                        • El cargo se asigna automáticamente como <strong>"Coordinador Académico"</strong>.<br>
                                         • Los cambios se reflejarán inmediatamente en el sistema.
                                     </small>
                                 </div>
                             </div>
                         </div>
 
-                        <!-- Botones de Acción -->
+                        <!-- Botones de Acción (ORIGINAL INTACTO) -->
                         <div class="d-flex gap-3 justify-content-end pt-3 border-top">
                             <a href="{{ url_for('colegio.lista_coordinadores') }}"
                                class="btn btn-outline-secondary px-4 py-2 rounded-pill">
@@ -199,6 +248,7 @@
     </div>
 </div>
 
+<!-- ESTILOS ORIGINALES INTACTOS -->
 <style>
     .bg-gradient-primary {
         background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);

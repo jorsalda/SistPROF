@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Solicitud de Permiso - {{ sol_nombre }} {{ sol_apellido }}</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            font-size: 12px;
+            margin: 0;
+            padding: 20px;
+            color: #333;
+        }
+        .header-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 20px;
+        }
+        .header-table td {
+            border: 1px solid #000;
+            padding: 10px;
+            vertical-align: middle;
+        }
+        .logo-cell {
+            width: 15%;
+            text-align: center;
+        }
+        .title-cell {
+            width: 70%;
+            text-align: center;
+            font-weight: bold;
+            font-size: 16px;
+        }
+        .code-cell {
+            width: 15%;
+            text-align: center;
+            font-size: 10px;
+        }
+        .section-title {
+            background-color: #e8f4f8;
+            font-weight: bold;
+            padding: 8px;
+            border: 1px solid #ccc;
+            margin-top: 10px;
+            margin-bottom: 0;
+        }
+        .data-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 10px;
+        }
+        .data-table th, .data-table td {
+            border: 1px solid #ccc;
+            padding: 8px;
+            text-align: left;
+        }
+        .data-table th {
+            background-color: #f9f9f9;
+            font-weight: bold;
+            width: 20%;
+        }
+        .signature-box {
+            margin-top: 40px;
+            text-align: center;
+        }
+        .signature-line {
+            border-top: 1px solid #000;
+            width: 60%;
+            margin: 40px auto 5px auto;
+        }
+        .footer-note {
+            font-size: 10px;
+            color: #666;
+            margin-top: 20px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- ENCABEZADO INSTITUCIONAL -->
+    <table class="header-table">
+        <tr>
+            <td class="logo-cell">
+                <div style="font-size: 10px; font-weight: bold;">ESCUDO<br>MEDELLÍN</div>
+            </td>
+            <td class="title-cell">
+                INSTITUCIÓN EDUCATIVA JUAN DE DIOS CARVAJAL<br>
+                <span style="font-size: 14px; font-weight: normal;">SOLICITUD DE PERMISO</span>
+            </td>
+            <td class="code-cell">
+                Código: FD 21<br>
+                13-05-2015
+            </td>
+        </tr>
+    </table>
+
+    <!-- 1. DATOS DEL SOLICITANTE (USANDO VARIABLES PLANAS) -->
+    <div class="section-title">1. DATOS DEL SOLICITANTE</div>
+    <table class="data-table">
+        <tr>
+            <th>PRIMER NOMBRE</th>
+            <th>SEGUNDO NOMBRE</th>
+            <th>PRIMER APELLIDO</th>
+            <th>SEGUNDO APELLIDO</th>
+            <th>C.C. N°</th>
+        </tr>
+        <tr>
+            <td>{{ sol_nombre }}</td>
+            <td>{{ sol_seg_nom }}</td>
+            <td>{{ sol_apellido }}</td>
+            <td>{{ sol_seg_ape }}</td>
+            <td>{{ sol_doc }}</td>
+        </tr>
+    </table>
+
+    <!-- 2. MOTIVO DE LA SOLICITUD -->
+    <div class="section-title">2. MOTIVO DE LA SOLICITUD</div>
+    <table class="data-table">
+        <tr>
+            <td style="height: 60px; vertical-align: top;">
+                {{ permiso.observacion or 'Sin observaciones registradas.' }}
+            </td>
+        </tr>
+    </table>
+
+    <!-- 3. FECHA DEL PERMISO -->
+    <div class="section-title">3. FECHA DEL PERMISO</div>
+    <table class="data-table">
+        <tr>
+            <th>Total días</th>
+            <td>{{ (permiso.fecha_fin - permiso.fecha_inicio).days + 1 if permiso.fecha_fin and permiso.fecha_inicio else 'N/A' }}</td>
+            <th>Día de Inicio</th>
+            <td>{{ permiso.fecha_inicio.strftime('%d/%m/%Y') if permiso.fecha_inicio else '' }}</td>
+        </tr>
+        <tr>
+            <th>Total Horas</th>
+            <td>{{ permiso.total_horas if permiso.total_horas is not none else 'Se calcula automático' }}</td>
+            <th>Día Final</th>
+            <td>{{ permiso.fecha_fin.strftime('%d/%m/%Y') if permiso.fecha_fin else '' }}</td>
+        </tr>
+        <tr>
+            <th>Hora de inicio</th>
+            <td>{{ permiso.hora_inicio.strftime('%H:%M') if permiso.hora_inicio else '--:--' }}</td>
+            <th>Hora Final</th>
+            <td>{{ permiso.hora_fin.strftime('%H:%M') if permiso.hora_fin else '--:--' }}</td>
+        </tr>
+    </table>
+
+    <!-- 4. FIRMA DEL SOLICITANTE (USANDO VARIABLE PRE-PROCESADA) -->
+    <div class="section-title">4. Fecha de la solicitud</div>
+    <table class="data-table">
+        <tr>
+            <td style="width: 50%;">
+                {{ permiso.fecha_solicitud.strftime('%d/%m/%Y') if permiso.fecha_solicitud else '' }}
+            </td>
+            <td style="width: 50%; text-align: center; vertical-align: bottom; height: 80px;">
+                <strong>{{ firma_sol }}</strong>
+                <div class="signature-line"></div>
+                Firma del solicitante
+            </td>
+        </tr>
+    </table>
+
+    <!-- 5. DESCRIPCIÓN DE LA RESPUESTA (USANDO VARIABLE PRE-PROCESADA) -->
+    <div class="section-title">5. Descripción de la respuesta</div>
+    <table class="data-table">
+        <tr>
+            <td style="width: 50%;">
+                <strong>Se concedió</strong><br>
+                SI ☐ &nbsp;&nbsp; NO ☐
+            </td>
+            <td style="width: 50%; text-align: center; vertical-align: bottom; height: 80px;">
+                <strong>{{ firma_rect }}</strong>
+                <div class="signature-line"></div>
+                Firma del Rector (a)
+            </td>
+        </tr>
+    </table>
+
+    <!-- 6. OBSERVACIONES -->
+    <div class="section-title">6. OBSERVACIONES</div>
+    <table class="data-table">
+        <tr>
+            <td style="height: 60px;"></td>
+        </tr>
+    </table>
+
+    <div class="footer-note">
+        Documento generado automáticamente por SistPROF - {{ now.strftime('%d/%m/%Y %H:%M') if now else '' }}
+    </div>
+
+</body>
+</html>

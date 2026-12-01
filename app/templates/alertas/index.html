@@ -24,16 +24,50 @@
 {% block estudiante_content %}
 {% block content %}
 <div class="container-fluid mt-4">
-    <div class="d-flex justify-content-between align-items-center mb-4">
+    <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-3">
         <h2><i class="bi bi-exclamation-triangle text-warning"></i> Gestión de Alertas</h2>
-        <form method="GET" action="{{ url_for('alertas.index') }}" class="d-flex gap-2">
-            <input type="text" name="q" value="{{ busqueda }}" class="form-control" placeholder="Buscar estudiante...">
-            <select name="estado" class="form-select">
-                <option value="todas" {% if estado_actual == 'todas' %}selected{% endif %}>Todas (Historial)</option>
-                <option value="pendientes" {% if estado_actual == 'pendientes' %}selected{% endif %}>Pendientes</option>
-                <option value="atendidas" {% if estado_actual == 'atendidas' %}selected{% endif %}>Atendidas</option>
-            </select>
-            <button type="submit" class="btn btn-primary">Filtrar</button>
+
+        <!-- ✅ FILTROS PROFESIONALES: GRADO + ESTUDIANTE (SELECT) + ESTADO -->
+        <form method="GET" action="{{ url_for('alertas.index') }}" class="d-flex gap-2 flex-wrap align-items-end">
+
+            <!-- FILTRO POR GRADO -->
+            <div style="min-width: 150px;">
+                <label class="form-label small fw-bold text-muted mb-1">Grado</label>
+                <select name="grado" class="form-select form-select-sm">
+                    <option value="">Todos los grados</option>
+                    {% for g in grados_unicos %}
+                        <option value="{{ g }}" {% if request.args.get('grado') == g %}selected{% endif %}>{{ g }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- ✅ FILTRO POR ESTUDIANTE (REEMPLAZA EL INPUT DE TEXTO) -->
+            <div style="min-width: 250px;">
+                <label class="form-label small fw-bold text-muted mb-1">Estudiante</label>
+                <select name="estudiante_id" class="form-select form-select-sm">
+                    <option value="">Todos los estudiantes</option>
+                    {% for item in alertas %}
+                        <option value="{{ item.estudiante.id }}"
+                                {% if request.args.get('estudiante_id')|int == item.estudiante.id %}selected{% endif %}>
+                            {{ item.estudiante.apellido }}, {{ item.estudiante.nombre }}
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- FILTRO POR ESTADO -->
+            <div style="min-width: 180px;">
+                <label class="form-label small fw-bold text-muted mb-1">Estado</label>
+                <select name="estado" class="form-select form-select-sm">
+                    <option value="todas" {% if estado_actual == 'todas' %}selected{% endif %}>Todas (Historial)</option>
+                    <option value="pendientes" {% if estado_actual == 'pendientes' %}selected{% endif %}>Pendientes</option>
+                    <option value="atendidas" {% if estado_actual == 'atendidas' %}selected{% endif %}>Atendidas</option>
+                </select>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-sm px-3">
+                <i class="bi bi-funnel"></i> Filtrar
+            </button>
         </form>
     </div>
 
@@ -48,13 +82,28 @@
                 <div class="accordion-item">
                     <h2 class="accordion-header" id="heading{{ item.estudiante.id }}">
                         <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#collapse{{ item.estudiante.id }}" aria-expanded="false">
-                            <div class="d-flex justify-content-between w-100 me-3 align-items-center">
-                                <div>
-                                    <strong>{{ item.estudiante.apellido }}, {{ item.estudiante.nombre }}</strong>
-                                    <small class="text-muted ms-3">Doc: {{ item.estudiante.documento or 'N/A' }}</small>
+                            <!-- CABECERA CON 4 CAMPOS + GRADO -->
+                            <div class="w-100 d-flex align-items-center justify-content-between flex-wrap gap-3">
+                                <div class="d-flex align-items-center flex-wrap gap-2" style="flex: 1;">
+                                    <div class="d-flex align-items-baseline gap-2">
+                                        <strong class="fs-6">{{ item.estudiante.nombre or '—' }}</strong>
+                                        {% if item.estudiante.segundo_nombre %}
+                                            <span class="text-muted small">{{ item.estudiante.segundo_nombre }}</span>
+                                        {% endif %}
+                                    </div>
+
+                                    <div class="d-flex align-items-baseline gap-2 border-start ps-2 ms-1">
+                                        <strong class="fs-6">{{ item.estudiante.apellido or '—' }}</strong>
+                                        {% if item.estudiante.segundo_apellido %}
+                                            <span class="text-muted small">{{ item.estudiante.segundo_apellido }}</span>
+                                        {% endif %}
+                                    </div>
+
+                                    <span class="badge bg-secondary ms-2">{{ item.estudiante.grado }}</span>
                                 </div>
-                                <div>
-                                    <span class="badge bg-danger me-2">{{ item.alertas|length }} Alertas</span>
+
+                                <div class="d-flex gap-2 flex-shrink-0">
+                                    <span class="badge bg-danger">{{ item.alertas|length }} Alertas</span>
                                     {% if item.pendientes > 0 %}
                                         <span class="badge bg-warning text-dark">{{ item.pendientes }} Pendientes</span>
                                     {% else %}
@@ -92,7 +141,6 @@
                                         </td>
                                         <td class="text-center pe-4">
                                             {% if alerta.justificacion_manual %}
-                                                <!-- REGISTRO DE JUSTIFICACIÓN (Visible para todos) -->
                                                 <div class="text-start p-2 bg-light border rounded">
                                                     <small class="text-success fw-bold d-block mb-1">
                                                         <i class="bi bi-check-circle-fill"></i> Justificada el {{ alerta.justificacion_manual.fecha.strftime('%d/%m/%Y a las %H:%M') }}
@@ -101,14 +149,12 @@
                                                 </div>
                                             {% else %}
                                                 {% if current_user.rol == 'acudiente' or current_user.rol == 'estudiante' %}
-                                                    <!-- VISTA PARA ACUDIENTE/ESTUDIANTE (Solo justificar) -->
                                                     <form action="{{ url_for('alertas.justificar', alerta_id=alerta.id) }}" method="POST" class="d-flex gap-1">
                                                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                                                         <input type="text" name="justificacion" class="form-control form-control-sm" placeholder="Escriba justificación..." required>
                                                         <button type="submit" class="btn btn-sm btn-primary">Enviar</button>
                                                     </form>
                                                 {% else %}
-                                                    <!-- VISTA PARA ADMIN/COORDINADOR/DOCENTE (Atender) -->
                                                     {% if not alerta.atendida %}
                                                     <form action="{{ url_for('alertas.atender', alerta_id=alerta.id) }}" method="POST" class="d-inline">
                                                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>

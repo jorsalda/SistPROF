@@ -24,15 +24,17 @@ class Usuario(db.Model, UserMixin):
         nullable=False
     )
 
-    nombre = db.Column(
-        db.String(100),
-        nullable=True
-    )
+    # ✅ CAMPOS DE NOMBRE ESTANDARIZADOS (4 COLUMNAS)
+    nombre = db.Column(db.String(100), nullable=True)
+    segundo_nombre = db.Column(db.String(100), nullable=True)
+    apellido = db.Column(db.String(100), nullable=True)
+    segundo_apellido = db.Column(db.String(100), nullable=True)
 
-    apellido = db.Column(
-        db.String(100),
-        nullable=True
-    )
+    # ✅ NUEVO CAMPO PARA USUARIOS OPERATIVOS
+    documento = db.Column(db.String(50), unique=True, nullable=True)
+
+    # ✅ CAMPO TELEFONO AGREGADO (FALTABA EN TU MODELO ORIGINAL)
+    telefono = db.Column(db.String(20), nullable=True)
 
     failed_attempts = db.Column(
         db.Integer,
@@ -172,6 +174,15 @@ class Usuario(db.Model, UserMixin):
     )
 
     # --------------------
+    # Nombre completo
+    # --------------------
+    @property
+    def nombre_completo(self):
+        """Retorna el nombre completo del usuario con los 4 campos"""
+        partes = [self.nombre, self.segundo_nombre, self.apellido, self.segundo_apellido]
+        return " ".join([p for p in partes if p])
+
+    # --------------------
     # Representación
     # --------------------
 
@@ -188,7 +199,6 @@ class Usuario(db.Model, UserMixin):
         Retorna:
             (bool, mensaje)
         """
-
         if not self.is_active:
             return False, "Usuario desactivado por el administrador"
 
@@ -199,30 +209,14 @@ class Usuario(db.Model, UserMixin):
             return True, "Aprobado"
 
         if self.fecha_expiracion:
-
             if datetime.utcnow() <= self.fecha_expiracion:
-
-                dias = (
-                    self.fecha_expiracion - datetime.utcnow()
-                ).days
-
+                dias = (self.fecha_expiracion - datetime.utcnow()).days
                 return True, f"Prueba ({dias} días restantes)"
-
             return False, "Prueba vencida"
 
-        dias_prueba = (
-            self.dias_prueba
-            if self.dias_prueba
-            else 15
-        )
-
-        dias_transcurridos = (
-            datetime.utcnow() - self.fecha_registro
-        ).days
-
-        dias_restantes = (
-            dias_prueba - dias_transcurridos
-        )
+        dias_prueba = self.dias_prueba if self.dias_prueba else 15
+        dias_transcurridos = (datetime.utcnow() - self.fecha_registro).days
+        dias_restantes = dias_prueba - dias_transcurridos
 
         if dias_restantes >= 0:
             return True, f"Prueba ({dias_restantes} días restantes)"
@@ -234,7 +228,6 @@ class Usuario(db.Model, UserMixin):
     # --------------------
 
     def estado_detallado(self):
-
         if not self.is_active:
             return "🚫 Usuario desactivado"
 
@@ -242,37 +235,18 @@ class Usuario(db.Model, UserMixin):
             return "👑 Superadministrador"
 
         if self.is_approved:
-
-            dias = (
-                datetime.utcnow() - self.fecha_aprobacion
-            ).days
-
+            dias = (datetime.utcnow() - self.fecha_aprobacion).days
             return f"✅ Aprobado (hace {dias} días)"
 
         if self.fecha_expiracion:
-
-            dias = (
-                self.fecha_expiracion - datetime.utcnow()
-            ).days
-
+            dias = (self.fecha_expiracion - datetime.utcnow()).days
             if dias >= 0:
-                return f" En prueba ({dias} días restantes)"
-
+                return f"⏳ En prueba ({dias} días restantes)"
             return "❌ Prueba vencida"
 
-        dias_prueba = (
-            self.dias_prueba
-            if self.dias_prueba
-            else 15
-        )
-
-        dias_transcurridos = (
-            datetime.utcnow() - self.fecha_registro
-        ).days
-
-        dias_restantes = (
-            dias_prueba - dias_transcurridos
-        )
+        dias_prueba = self.dias_prueba if self.dias_prueba else 15
+        dias_transcurridos = (datetime.utcnow() - self.fecha_registro).days
+        dias_restantes = dias_prueba - dias_transcurridos
 
         if dias_restantes >= 0:
             return f"⏳ En prueba ({dias_restantes} días restantes)"

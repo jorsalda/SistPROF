@@ -7,7 +7,11 @@ class DescargoEstudiante(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
 
+    # ✅ 1. Versión del estudiante (Descargo)
     descripcion = db.Column(db.Text, nullable=False)
+
+    # ✅ 2. Compromisos del estudiante
+    compromisos_estudiante = db.Column(db.Text, nullable=True)
 
     fecha = db.Column(
         db.DateTime,

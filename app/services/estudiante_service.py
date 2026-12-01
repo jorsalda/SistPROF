@@ -331,12 +331,14 @@ class EstudianteService:
 
         # Por grupo
         grupos = db.session.query(
-            Estudiante.grupo,
+            Grupo.nombre,
             func.count(Estudiante.id)
-        ).filter_by(
-            colegio_id=colegio_id,
-            activo=True
-        ).group_by(Estudiante.grupo).all()
+        ).outerjoin(
+            Grupo, Estudiante.grupo_id == Grupo.id
+        ).filter(
+            Estudiante.colegio_id == colegio_id,
+            Estudiante.activo == True
+        ).group_by(Grupo.nombre).all()
 
         return {
             'total': total,

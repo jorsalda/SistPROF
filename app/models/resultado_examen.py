@@ -12,7 +12,10 @@ class NivelDesempeno(PyEnum):
 
 class ResultadoExamen(db.Model):
     __tablename__ = "resultados_examen"
-    __table_args__ = {'extend_existing': True}
+    __table_args__ = (
+        db.Index('idx_resultados_examen', 'examen_id'),
+        {'extend_existing': True}
+    )
 
     # ========== COLUMNAS ==========
     id = db.Column(db.Integer, primary_key=True)

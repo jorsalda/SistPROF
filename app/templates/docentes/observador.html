@@ -1,18 +1,397 @@
-{% extends "docentes/docente_base.html" %}
+{% extends layout|default("docentes/docente_base.html") %}
 
-{% block docente_page_title %}
-Observador
-{% endblock %}
+{% block colegio_page_title %}{% block coordinador_page_title %}Observador del Estudiante{% endblock %}{% endblock %}
+{% block docente_page_title %}Observador del Estudiante{% endblock %}
 
+{% block colegio_content %}{{ self.docente_content() }}{% endblock %}
+{% block coordinador_content %}{{ self.docente_content() }}{% endblock %}
 {% block docente_content %}
+<style>
+    .planilla-container { background: white; padding: 25px; font-family: Arial, sans-serif; font-size: 14px; color: #000; border: 1px solid #000; }
+    .planilla-table { width: 100%; border-collapse: collapse; margin-bottom: 15px; }
+    .planilla-table th, .planilla-table td { border: 1px solid #000; padding: 6px 8px; vertical-align: top; }
+    .bg-blue-light { background-color: #dce6f1; font-weight: bold; }
+    .text-center { text-align: center; }
+    .planilla-input { width: 100%; border: none; background: transparent; font-family: Arial, sans-serif; font-size: 14px; outline: none; padding: 2px; resize: none; }
+    .planilla-select { width: 100%; border: none; background: transparent; font-family: Arial, sans-serif; font-size: 14px; outline: none; cursor: pointer; }
+    .header-logo { width: 15%; text-align: center; vertical-align: middle; }
+    .header-title { width: 60%; text-align: center; font-weight: bold; font-size: 16px; vertical-align: middle; }
+    .header-codigo { width: 25%; font-size: 13px; vertical-align: top; text-align: right; }
 
-<div class="card shadow-sm border-0">
-    <div class="card-body text-center py-5">
-        <h3>Módulo Observador</h3>
-        <p class="text-muted">
-            En construcción.
-        </p>
+    /* ✅ REGLAS DE IMPRESIÓN CORREGIDAS PARA OCULTAR EL MENÚ */
+    @media print {
+        nav, footer, #sidebar, .sidebar, .navbar, .topbar, .btn-actions, .col-md-5 {
+            display: none !important;
+        }
+        body, html, .main-content, .container-fluid, .row {
+            background: white !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            height: auto !important;
+            width: 100% !important;
+        }
+        @page {
+            size: letter portrait;
+            margin: 1cm;
+        }
+        .planilla-container {
+            box-shadow: none !important;
+            padding: 0 !important;
+            margin: 0 auto !important;
+            max-width: 100% !important;
+            width: 100% !important;
+            font-size: 14px !important;
+            border: none !important;
+        }
+        .col-md-7 {
+            width: 100% !important;
+            max-width: 100% !important;
+            flex: 0 0 100% !important;
+        }
+        .planilla-table {
+            page-break-inside: avoid;
+            page-break-before: avoid;
+        }
+        .planilla-input {
+            font-size: 14px !important;
+            background: transparent !important;
+        }
+        .planilla-table th, .planilla-table td {
+            padding: 4px 6px !important;
+        }
+        .header-title { font-size: 16px !important; }
+        .header-logo { font-size: 10px !important; }
+    }
+</style>
+
+<div class="row">
+    <div class="col-md-7 mb-4">
+        <form method="POST" action="{{ url_for(observador_endpoint|default('docente.observador')) }}" id="formObservador">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+
+            <div class="planilla-container">
+                <table class="planilla-table" style="margin-bottom: 0;">
+                    <tr>
+                        <td rowspan="2" class="header-logo">
+                            <div style="border: 1px solid #000; padding: 6px; display: inline-block; font-size: 10px; line-height: 1.2;">ESCUDO<br>INSTITUCIÓN</div>
+                        </td>
+                        <td class="header-title">{{ colegio.nombre if colegio else 'INSTITUCIÓN EDUCATIVA' }}</td>
+                        <td class="header-codigo">CÓDIGO:<br>GC-PC-F01</td>
+                    </tr>
+                    <tr>
+                        <td class="header-title" style="font-size: 14px;">OBSERVACIONES DE CONVIVENCIA AL ESTUDIANTE</td>
+                        <td class="header-codigo" style="vertical-align: middle; text-align: right;">
+                            FECHA: <input type="date" name="fecha_observacion" id="fechaInput" class="planilla-input" style="width: auto; text-align: right;" value="{{ datetime.now().strftime('%Y-%m-%d') if datetime else '' }}" required>
+                        </td>
+                    </tr>
+                </table>
+
+                <table class="planilla-table">
+                    <tr>
+                        <td style="width: 50%;">
+                            <span class="font-bold">Seleccionar Estudiante:</span><br>
+                            <select name="estudiante_id" id="selectEstudiante" class="planilla-select" style="margin-top: 4px; border-bottom: 1px solid #ccc;" required onchange="actualizarDatosDinamicos()">
+                                <option value="" data-grupo="">Seleccione...</option>
+                                {% for e in estudiantes %}
+                                    <!-- ✅ CORRECCIÓN GRADO: Asegurar que data-grupo tenga valor -->
+                                    <option value="{{ e.id }}" data-grupo="{{ e.nombre_grupo_display or 'Sin Grado' }}">
+                                        {{ e.apellido }}, {{ e.nombre }}
+                                    </option>
+                                {% endfor %}
+                            </select>
+                        </td>
+                        <td style="width: 50%;">
+                            <span class="font-bold">Grado:</span><br>
+                            <input type="text" id="gradoDisplay" class="planilla-input" readonly style="background: #f9f9f9; margin-top: 4px;" placeholder="Se llena automáticamente...">
+                            <input type="hidden" name="grado_estudiante" id="gradoInputHidden">
+                        </td>
+                    </tr>
+                    <tr>
+                        <td colspan="2">
+                            <span class="font-bold">Nombre del Docente:</span><br>
+                            <input type="text" class="planilla-input" value="{% if docente %}{{ docente.nombre }} {{ docente.segundo_nombre or '' }} {{ docente.apellido }} {{ docente.segundo_apellido or '' }}{% else %}{{ current_user.nombre }} {{ current_user.segundo_nombre or '' }} {{ current_user.apellido or '' }} {{ current_user.segundo_apellido or '' }}{% endif %}" readonly style="background: #f9f9f9;">
+                        </td>
+                    </tr>
+                    <tr>
+                         <td colspan="2">
+                            <span class="font-bold">CEL:</span><br>
+                            <input type="text" name="cel" class="planilla-input" placeholder="Opcional" style="border-bottom: 1px solid #ccc;">
+                        </td>
+                    </tr>
+                </table>
+
+                <table class="planilla-table">
+                    <tr>
+                        <td style="width: 33%;">
+                            <span class="font-bold">Situación Tipo</span><br>
+                            <select name="gravedad" class="planilla-select" style="margin-top: 4px;">
+                                <option value="TIPO_1">Tipo 1</option>
+                                <option value="TIPO_2">Tipo 2</option>
+                                <option value="TIPO_3">Tipo 3</option>
+                            </select>
+                        </td>
+                        <td style="width: 33%;">
+                            <span class="font-bold">Tipo Novedad</span><br>
+                            <select name="tipo_novedad" class="planilla-select" style="margin-top: 4px;">
+                                <option value="DISCIPLINA">Disciplina</option>
+                                <option value="ACADEMICO">Académico</option>
+                                <option value="LLEGADA_TARDE">Llegada Tarde</option>
+                                <option value="SALUD">Salud</option>
+                            </select>
+                        </td>
+                        <td style="width: 34%;">
+                            <span class="font-bold">Artículo Manual</span><br>
+                            <input type="text" name="articulo_manual" class="planilla-input" placeholder="Ej: Art 15" style="margin-top: 4px; border-bottom: 1px solid #ccc;">
+                        </td>
+                    </tr>
+                </table>
+
+                <table class="planilla-table">
+                    <tr>
+                        <td class="bg-blue-light" style="height: 25px;">1. DESCRIPCIÓN DE LA SITUACIÓN</td>
+                    </tr>
+                    <tr>
+                        <td style="height: 100px;"><textarea name="informe" class="planilla-input" style="height: 100%;" placeholder="Describa detalladamente la situación..." required></textarea></td>
+                    </tr>
+                    <tr>
+                        <td class="bg-blue-light" style="height: 25px;">2. VERSIÓN DEL ESTUDIANTE</td>
+                    </tr>
+                    <tr>
+                        <td style="height: 80px;"><textarea name="version_estudiante" class="planilla-input" style="height: 100%;" placeholder="Registre la explicación del estudiante..."></textarea></td>
+                    </tr>
+                    <tr>
+                        <td class="bg-blue-light" style="height: 25px;">3. ACCIONES PEDAGÓGICAS RESTITUTIVAS Y COMPROMISOS</td>
+                    </tr>
+                    <tr>
+                        <td style="height: 100px;"><textarea name="acciones_pedagogicas" class="planilla-input" style="height: 100%;" placeholder="Detalle acciones y compromisos..." required></textarea></td>
+                    </tr>
+                </table>
+                <div class="text-center text-muted" style="font-size: 0.7rem; margin-top: 10px;">Página 1 de 1</div>
+            </div>
+
+            <!-- ✅ BOTÓN ÚNICO CORREGIDO -->
+            <div class="btn-actions mt-3 d-flex justify-content-end gap-2">
+                <button type="submit" id="btnGuardarEnviar"
+                        class="btn btn-dark btn-sm"
+                        onclick="return validarEstudiante()">
+                    <i class="bi bi-printer-fill me-1"></i> Guardar y Enviar a Impresión
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <div class="col-md-5">
+        <div id="mensajeInicial" class="text-center text-muted py-5 mt-4">
+            <i class="bi bi-person-check fs-1 d-block mb-2"></i>
+            <p>Selecciona un estudiante para ver sus alertas e historial.</p>
+        </div>
+
+        <!-- ALERTAS -->
+        <div class="card shadow-sm mb-4 border-danger" id="panelAlertasContextual" style="display: none;">
+            <div class="card-header bg-danger text-white py-2 d-flex justify-content-between align-items-center">
+                <h6 class="mb-0"><i class="bi bi-exclamation-triangle-fill"></i> Alertas Ligadas</h6>
+                <span class="badge bg-light text-dark" id="contadorAlertas">Total: 0</span>
+            </div>
+            <div class="card-body p-3" id="listaAlertasContextual">
+                {% for alerta in alertas_activas %}
+                <div class="alerta-item mb-2 p-2 bg-light rounded border-start border-danger border-3" data-estudiante-id="{{ alerta.estudiante_id }}" style="display: none;">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <strong class="text-danger" style="font-size: 0.85rem;">{{ alerta.estudiante.nombre }} {{ alerta.estudiante.apellido }}</strong><br>
+                            <small style="font-size: 0.75rem;">{{ alerta.descripcion[:60] }}...</small>
+                        </div>
+                        {% if puede_resolver_alertas|default(true) %}
+                        <form method="POST" action="{{ url_for('docente.resolver_alerta', alerta_id=alerta.id) }}">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                            <button type="submit" class="btn btn-sm btn-outline-danger" style="font-size: 0.75rem;">Resolver</button>
+                        </form>
+                        {% endif %}
+                    </div>
+                </div>
+                {% endfor %}
+                <div id="mensajeNoAlertas" class="text-center text-muted py-3" style="display: none;">
+                    <small>No hay alertas activas para este estudiante.</small>
+                </div>
+            </div>
+        </div>
+
+        <!-- HISTORIAL -->
+        <div class="card shadow-sm border-dark" id="panelHistorial" style="display: none;">
+            <div class="card-header bg-dark text-white py-2 d-flex justify-content-between align-items-center">
+                <h6 class="mb-0"><i class="bi bi-list-ul"></i> Historial del Estudiante</h6>
+            </div>
+            <div class="card-body p-0">
+                <div class="accordion accordion-flush" id="accordionNovedades">
+                    {% for item in novedades_agrupadas %}
+                    <div class="accordion-item historial-estudiante" data-estudiante-id="{{ item.estudiante.id }}" style="display: none;">
+                        <h2 class="accordion-header" id="heading{{ item.estudiante.id }}">
+                            <button class="accordion-button collapsed py-2 px-3" type="button" data-bs-toggle="collapse" data-bs-target="#collapse{{ item.estudiante.id }}" aria-expanded="false">
+                                <div class="d-flex justify-content-between w-100 me-3 align-items-center">
+                                    <div><strong style="font-size: 0.9rem;">{{ item.estudiante.apellido }}, {{ item.estudiante.nombre }}</strong></div>
+                                    <div><span class="badge bg-secondary">{{ item.novedades|length }} Observaciones</span></div>
+                                </div>
+                            </button>
+                        </h2>
+                        <div id="collapse{{ item.estudiante.id }}" class="accordion-collapse collapse" data-bs-parent="#accordionNovedades">
+                            <div class="accordion-body p-0">
+                                <table class="table table-sm table-hover mb-0">
+                                    <thead class="table-light">
+                                        <tr><th class="ps-3">Fecha</th><th>Tipo</th><th>Gravedad</th><th class="pe-3">Acciones</th></tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for nov in item.novedades %}
+                                        <tr>
+                                            <td class="ps-3">{{ nov.fecha.strftime('%d/%m/%Y') }}</td>
+                                            <td><span class="badge bg-secondary">{{ nov.tipo_novedad.value }}</span></td>
+                                            <td><span class="badge {% if nov.gravedad.value == 'Tipo 3' %}bg-danger {% elif nov.gravedad.value == 'Tipo 2' %}bg-warning text-dark {% else %}bg-info text-dark{% endif %}">{{ nov.gravedad.value }}</span></td>
+                                            <td class="pe-3">
+                                                <button class="btn btn-sm btn-outline-primary py-0 px-2" type="button" data-bs-toggle="modal" data-bs-target="#modalDetalle{{ nov.id }}"><i class="bi bi-eye"></i> Ver</button>
+
+                                                <!-- ✅ BOTÓN PDF CORREGIDO -->
+                                                <a href="{{ url_for('docente.observador_pdf', estudiante_id=item.estudiante.id, novedad_id=nov.id) }}"
+   target="_blank"
+   class="btn btn-sm btn-outline-danger py-0 px-2"
+   title="Descargar PDF Oficial">
+   <i class="bi bi-file-earmark-pdf"></i> PDF
+</a>
+                                            </td>
+                                        </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                    {% endfor %}
+                    <div id="mensajeNoHistorial" class="text-center py-4 text-muted" style="display: none;">
+                        <i class="bi bi-inbox fs-3 d-block mb-2"></i>No hay observaciones registradas.
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 </div>
 
+<!-- MODALES -->
+{% for item in novedades_agrupadas %}
+    {% for nov in item.novedades %}
+    <div class="modal fade" id="modalDetalle{{ nov.id }}" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content border-dark">
+          <div class="modal-header bg-dark text-white">
+            <h5 class="modal-title">Detalle de la Observación</h5>
+            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body">
+            <div class="mb-3 d-flex justify-content-between border-bottom pb-2">
+                <div><strong>Estudiante:</strong> {{ item.estudiante.nombre }} {{ item.estudiante.apellido }}</div>
+                <div><strong>Fecha:</strong> {{ nov.fecha.strftime('%d/%m/%Y') }}</div>
+            </div>
+            <div style="white-space: pre-wrap; font-size: 0.95rem;">{{ nov.informe }}</div>
+          </div>
+          <div class="modal-footer bg-light">
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+{% endfor %}
+
+<script>
+// ✅ VALIDACIÓN PARA EL NUEVO BOTÓN
+function validarEstudiante() {
+    const selectEst = document.getElementById('selectEstudiante');
+    if (!selectEst || !selectEst.value) {
+        alert('⚠️ Debes seleccionar un estudiante antes de guardar y enviar a impresión.');
+        return false;
+    }
+    return true; // Permite que el formulario se envíe normalmente
+}
+
+function actualizarDatosDinamicos() {
+    const selectEst = document.getElementById('selectEstudiante');
+    const option = selectEst.options[selectEst.selectedIndex];
+
+    // ✅ OBTENER EL GRADO DEL ATRIBUTO DATA-GRUPO CON VALIDACIÓN
+    let gradoValor = option.getAttribute('data-grupo') || '';
+
+    // Si viene vacío o es "undefined", poner valor por defecto
+    if (!gradoValor || gradoValor === 'undefined' || gradoValor === 'null') {
+        gradoValor = 'Sin Grado';
+    }
+
+    // ✅ ACTUALIZAR LOS CAMPOS VISUALES Y OCULTOS
+    document.getElementById('gradoDisplay').value = gradoValor;
+    document.getElementById('gradoInputHidden').value = gradoValor;
+
+    const estudianteId = String(selectEst.value);
+    const panelAlertas = document.getElementById('panelAlertasContextual');
+    const panelHistorial = document.getElementById('panelHistorial');
+    const mensajeInicial = document.getElementById('mensajeInicial');
+    const contadorAlertas = document.getElementById('contadorAlertas');
+
+    const todasLasAlertas = document.querySelectorAll('.alerta-item');
+    const msgNoAlertas = document.getElementById('mensajeNoAlertas');
+
+    const todosLosHistoriales = document.querySelectorAll('.historial-estudiante');
+    const msgNoHistorial = document.getElementById('mensajeNoHistorial');
+
+    if (!estudianteId) {
+        panelAlertas.style.display = 'none';
+        panelHistorial.style.display = 'none';
+        mensajeInicial.style.display = 'block';
+        return;
+    }
+
+    // 2. Mostrar paneles
+    panelAlertas.style.display = 'block';
+    panelHistorial.style.display = 'block';
+    mensajeInicial.style.display = 'none';
+
+    // 3. Filtrar Alertas
+    let visiblesAlertas = 0;
+    todasLasAlertas.forEach(alerta => {
+        if (alerta.getAttribute('data-estudiante-id') === estudianteId) {
+            alerta.style.display = 'block';
+            visiblesAlertas++;
+        } else {
+            alerta.style.display = 'none';
+        }
+    });
+
+    if (visiblesAlertas === 0) {
+        msgNoAlertas.style.display = 'block';
+    } else {
+        msgNoAlertas.style.display = 'none';
+    }
+    contadorAlertas.textContent = `Total: ${visiblesAlertas}`;
+
+    // 4. Filtrar Historial
+    let visiblesHistorial = 0;
+    todosLosHistoriales.forEach(historial => {
+        if (historial.getAttribute('data-estudiante-id') === estudianteId) {
+            historial.style.display = 'block';
+            visiblesHistorial++;
+            // Auto-abrir el acordeón
+            const btn = historial.querySelector('.accordion-button');
+            const collapse = historial.querySelector('.accordion-collapse');
+            if (btn && collapse) {
+                btn.classList.remove('collapsed');
+                collapse.classList.add('show');
+            }
+        } else {
+            historial.style.display = 'none';
+        }
+    });
+
+    if (visiblesHistorial === 0) {
+        msgNoHistorial.style.display = 'block';
+    } else {
+        msgNoHistorial.style.display = 'none';
+    }
+}
+
+document.addEventListener('DOMContentLoaded', actualizarDatosDinamicos);
+</script>
 {% endblock %}

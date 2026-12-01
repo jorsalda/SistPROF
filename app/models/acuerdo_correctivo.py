@@ -7,6 +7,9 @@ class AcuerdoCorrectivo(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
 
+    # ✅ COLUMNA FALTANTE AGREGADA (Conciliación con BD)
+    descripcion = db.Column(db.Text, nullable=False)
+
     compromisos = db.Column(
         db.Text,
         nullable=False

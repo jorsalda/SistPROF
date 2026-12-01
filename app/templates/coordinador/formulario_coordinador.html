@@ -55,11 +55,11 @@
                     <form method="POST" action="{{ url_for('colegio.nuevo_coordinador') }}">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
-                        <!-- FILA 1: Nombre y Apellido (2 columnas) ✅ APELLIDO AGREGADO -->
+                        <!-- ✅ FILA 1: LOS 4 CAMPOS DE NOMBRE (CORREGIDO A 4 COLUMNAS) -->
                         <div class="row g-4 mb-4">
-                            <div class="col-md-6">
+                            <div class="col-md-3">
                                 <label class="form-label fw-semibold">
-                                    Nombres <span class="text-danger">*</span>
+                                    Nombre <span class="text-danger">*</span>
                                 </label>
                                 <div class="input-group">
                                     <span class="input-group-text bg-light border-end-0">
@@ -73,9 +73,24 @@
                                 </div>
                             </div>
 
-                            <div class="col-md-6">
+                            <div class="col-md-3">
                                 <label class="form-label fw-semibold">
-                                    Apellidos <span class="text-danger">*</span>
+                                    Segundo Nombre
+                                </label>
+                                <div class="input-group">
+                                    <span class="input-group-text bg-light border-end-0">
+                                        <i class="bi bi-person text-muted"></i>
+                                    </span>
+                                    <input type="text"
+                                           name="segundo_nombre"
+                                           class="form-control border-start-0 ps-0 form-control-lg"
+                                           placeholder="Opcional">
+                                </div>
+                            </div>
+
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold">
+                                    Apellido <span class="text-danger">*</span>
                                 </label>
                                 <div class="input-group">
                                     <span class="input-group-text bg-light border-end-0">
@@ -84,13 +99,28 @@
                                     <input type="text"
                                            name="apellido"
                                            class="form-control border-start-0 ps-0 form-control-lg"
-                                           placeholder="Ej: González Pérez"
+                                           placeholder="Ej: González"
                                            required>
+                                </div>
+                            </div>
+
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold">
+                                    Segundo Apellido
+                                </label>
+                                <div class="input-group">
+                                    <span class="input-group-text bg-light border-end-0">
+                                        <i class="bi bi-person-vcard text-muted"></i>
+                                    </span>
+                                    <input type="text"
+                                           name="segundo_apellido"
+                                           class="form-control border-start-0 ps-0 form-control-lg"
+                                           placeholder="Ej: Pérez">
                                 </div>
                             </div>
                         </div>
 
-                        <!-- FILA 2: Documento y Correo Electrónico (2 columnas) -->
+                        <!-- FILA 2: Documento y Correo Electrónico (ORIGINAL INTACTO) -->
                         <div class="row g-4 mb-4">
                             <div class="col-md-6">
                                 <label class="form-label fw-semibold">
@@ -126,7 +156,7 @@
                             </div>
                         </div>
 
-                        <!-- FILA 3: Contraseña y Sede (2 columnas) -->
+                        <!-- FILA 3: Contraseña y Sede (ORIGINAL INTACTO) -->
                         <div class="row g-4 mb-4">
                             <div class="col-md-6">
                                 <label class="form-label fw-semibold">
@@ -170,7 +200,7 @@
                             </div>
                         </div>
 
-                        <!-- FILA 4: Teléfono y Dirección (2 columnas) -->
+                        <!-- FILA 4: Teléfono y Dirección (ORIGINAL INTACTO) -->
                         <div class="row g-4 mb-4">
                             <div class="col-md-6">
                                 <label class="form-label fw-semibold">
@@ -203,7 +233,7 @@
                             </div>
                         </div>
 
-                        <!-- Información Adicional -->
+                        <!-- Información Adicional (ORIGINAL INTACTO) -->
                         <div class="alert alert-info rounded-3 mb-4">
                             <div class="d-flex">
                                 <div class="flex-shrink-0">
@@ -220,7 +250,7 @@
                             </div>
                         </div>
 
-                        <!-- Botones de Acción -->
+                        <!-- Botones de Acción (ORIGINAL INTACTO) -->
                         <div class="d-flex gap-3 justify-content-end pt-3 border-top">
                             <a href="{{ url_for('colegio.lista_coordinadores') }}"
                                class="btn btn-outline-secondary px-4 py-2 rounded-pill">
@@ -239,6 +269,7 @@
     </div>
 </div>
 
+<!-- ESTILOS ORIGINALES INTACTOS -->
 <style>
     .bg-gradient-primary { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
     .form-control:focus, .form-select:focus { border-color: #667eea; box-shadow: 0 0 0 0.2rem rgba(102, 126, 234, 0.25); }
@@ -250,7 +281,7 @@
     .form-control-lg, .form-select-lg { padding: 0.75rem 1rem; font-size: 1rem; }
 </style>
 
-<!-- Script de autocompletado y toggle de contraseña -->
+<!-- SCRIPT DE AUTOCOMPLETADO Y TOGGLE ORIGINAL INTACTO -->
 <script>
     const docInput = document.getElementById('documento_coord');
     const passInput = document.getElementById('password_coord');

@@ -5,7 +5,20 @@ import secrets
 
 class Estudiante(db.Model):
     __tablename__ = "estudiantes"
-    __table_args__ = {'extend_existing': True}
+    __table_args__ = (
+        db.Index('idx_estudiantes_grupo', 'grupo_id'),
+        db.Index('idx_estudiantes_colegio', 'colegio_id'),
+        db.Index('idx_estudiantes_docente', 'docente_id'),
+        db.Index('idx_estudiantes_sede', 'sede_id'),
+        db.Index('idx_estudiantes_jornada', 'jornada_id'),
+        db.Index('idx_estudiantes_acudiente', 'acudiente_principal_id'),
+        db.ForeignKeyConstraint(
+            ['sede_id', 'colegio_id'],
+            ['sedes.id', 'sedes.colegio_id'],
+            name='fk_estudiante_sede_colegio'
+        ),
+        {'extend_existing': True}
+    )
 
     # =====================================================
     # COLUMNAS
@@ -18,15 +31,30 @@ class Estudiante(db.Model):
         nullable=False
     )
 
+    # ✅ NUEVO CAMPO
+    segundo_nombre = db.Column(
+        db.String(150),
+        nullable=True
+    )
+
     apellido = db.Column(
         db.String(150),
         nullable=False,
-        default=""
+        default="",
+        server_default=db.text("''")
     )
+
+    # ✅ NUEVO CAMPO
+    segundo_apellido = db.Column(
+        db.String(150),
+        nullable=True
+    )
+
     tipo_documento = db.Column(
         db.String(20),
         nullable=True,
-        default='TI'
+        default='TI',
+        server_default=db.text("'TI'")
     )
     documento = db.Column(
         db.String(20),
@@ -243,17 +271,23 @@ class Estudiante(db.Model):
     # MÉTODOS
     # =====================================================
 
+    # ✅ MÉTODO ACTUALIZADO
+    @property
+    def nombre_completo(self):
+        """Retorna el nombre completo del estudiante con los 4 campos"""
+        partes = [self.nombre, self.segundo_nombre, self.apellido, self.segundo_apellido]
+        return " ".join([p for p in partes if p])
+
     def generar_qr_token(self):
         self.qr_token = secrets.token_urlsafe(32)
         return self.qr_token
 
     # ✅ AJUSTE 3: Método para actualizar datos automáticamente
     def actualizar_datos_grupo(self):
-        """Actualiza automáticamente grado, grupo, sede, jornada
-        basado en el grupo seleccionado"""
+        """Actualiza automáticamente grado, sede y jornada
+        basado en el grupo seleccionado. 'grupo' (legacy) ya no se escribe."""
         if self.grupo_rel:
             self.grado = self.grupo_rel.grado
-            self.grupo = self.grupo_rel.nombre
             self.sede_id = self.grupo_rel.sede_id
             self.jornada_id = self.grupo_rel.jornada_id
             self.colegio_id = self.grupo_rel.colegio_id
@@ -269,5 +303,5 @@ class Estudiante(db.Model):
         return (
             f"<Estudiante "
             f"{self.apellido}, {self.nombre} "
-            f"- {self.grado}{self.grupo or ''}>"
+            f"- {self.grado}{self.grupo_rel.nombre if self.grupo_rel else 'Sin Grupo'}>"
         )

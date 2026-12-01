@@ -61,9 +61,9 @@
                     <form method="post">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
-                        <!-- FILA 1: Nombre y Apellido -->
+                        <!-- ✅ FILA 1: LOS 4 CAMPOS DE NOMBRE (INTEGRADO CON INPUT-GROUPS) -->
                         <div class="row g-4 mb-4">
-                            <div class="col-md-6">
+                            <div class="col-md-3">
                                 <label class="form-label fw-semibold">
                                     Nombre <span class="text-danger">*</span>
                                 </label>
@@ -81,7 +81,24 @@
                                 </div>
                             </div>
 
-                            <div class="col-md-6">
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold">
+                                    Segundo Nombre
+                                </label>
+                                <div class="input-group">
+                                    <span class="input-group-text bg-light border-end-0">
+                                        <i class="bi bi-person text-muted"></i>
+                                    </span>
+                                    <input type="text"
+                                           name="segundo_nombre"
+                                           id="segundo_nombre"
+                                           class="form-control border-start-0 ps-0 form-control-lg"
+                                           value="{{ docente.segundo_nombre if docente and docente.segundo_nombre else '' }}"
+                                           placeholder="Opcional">
+                                </div>
+                            </div>
+
+                            <div class="col-md-3">
                                 <label class="form-label fw-semibold">
                                     Apellido <span class="text-danger">*</span>
                                 </label>
@@ -94,8 +111,25 @@
                                            id="apellido"
                                            class="form-control border-start-0 ps-0 form-control-lg"
                                            value="{{ docente.apellido if docente and docente.apellido else '' }}"
-                                           placeholder="Ej: Rodríguez Méndez"
+                                           placeholder="Ej: Rodríguez"
                                            required>
+                                </div>
+                            </div>
+
+                            <div class="col-md-3">
+                                <label class="form-label fw-semibold">
+                                    Segundo Apellido
+                                </label>
+                                <div class="input-group">
+                                    <span class="input-group-text bg-light border-end-0">
+                                        <i class="bi bi-person text-muted"></i>
+                                    </span>
+                                    <input type="text"
+                                           name="segundo_apellido"
+                                           id="segundo_apellido"
+                                           class="form-control border-start-0 ps-0 form-control-lg"
+                                           value="{{ docente.segundo_apellido if docente and docente.segundo_apellido else '' }}"
+                                           placeholder="Ej: Méndez">
                                 </div>
                             </div>
                         </div>

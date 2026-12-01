@@ -12,7 +12,7 @@ Lista de Acudientes
         Lista de Acudientes
     </h2>
 
-    {% if tiene_permiso('secretaria.crear_acudientes') %}
+    {% if puede_crear_acudiente or tiene_permiso('secretaria.crear_acudientes') %}
     <a href="{{ url_for('colegio.nuevo_acudiente') }}"
        class="btn btn-primary">
 
@@ -50,145 +50,94 @@ Lista de Acudientes
 
 
 <!-- TABLA -->
-
+<!-- TABLA CORREGIDA CON 4 COLUMNAS DE NOMBRE -->
 <div class="card border-0 shadow-sm">
-
     <div class="card-body">
-
         {% if acudientes|length == 0 %}
-
             <div class="text-center py-5">
-
                 <i class="bi bi-people fs-1 text-muted mb-3"></i>
-
-                <p class="text-muted">
-
-                    No hay acudientes registrados
-
-                </p>
-
-                {% if tiene_permiso('secretaria.crear_acudientes') %}
-                <a href="{{ url_for('colegio.nuevo_acudiente') }}"
-                   class="btn btn-primary">
-
-                    <i class="bi bi-plus-circle"></i>
-                    Registrar Primer Acudiente
-
+                <p class="text-muted">No hay acudientes registrados</p>
+                {% if puede_crear_acudiente or tiene_permiso('secretaria.crear_acudientes') %}
+                <a href="{{ url_for('colegio.nuevo_acudiente') }}" class="btn btn-primary">
+                    <i class="bi bi-plus-circle"></i> Registrar Primer Acudiente
                 </a>
                 {% endif %}
-
             </div>
-
         {% else %}
-
             <div class="table-responsive">
-
                 <table class="table table-hover align-middle">
-
+                    <!-- ✅ ENCABEZADO CON 4 COLUMNAS INDIVIDUALES -->
                     <thead>
-
                         <tr>
-
                             <th>Nombre</th>
+                            <th>Segundo Nombre</th>
+                            <th>Apellido</th>
+                            <th>Segundo Apellido</th>
                             <th>Email</th>
                             <th>Teléfono</th>
                             <th>Dirección</th>
                             <th>Parentesco</th>
                             <th>Estado</th>
                             <th>Acciones</th>
-
                         </tr>
-
                     </thead>
 
+                    <!-- ✅ CUERPO CON CAMPOS SEPARADOS EN LUGAR DE nombre_completo -->
                     <tbody>
-
                         {% for acudiente in acudientes %}
-
                         <tr>
+                            <td><strong>{{ acudiente.nombre or '—' }}</strong></td>
+                            <td class="text-muted">{{ acudiente.segundo_nombre or '—' }}</td>
+                            <td><strong>{{ acudiente.apellido or '—' }}</strong></td>
+                            <td class="text-muted">{{ acudiente.segundo_apellido or '—' }}</td>
+
+                            <td>{{ acudiente.email or '—' }}</td>
+                            <td>{{ acudiente.telefono or '—' }}</td>
+                            <td>{{ acudiente.direccion or '—' }}</td>
 
                             <td>
-                                {{ acudiente.nombre }}
-                            </td>
-
-                            <td>
-                                {{ acudiente.email or "—" }}
-                            </td>
-
-                            <td>
-                                {{ acudiente.telefono or "—" }}
-                            </td>
-
-                            <td>
-                                {{ acudiente.direccion or "—" }}
-                            </td>
-
-                            <td>
-                                {{ acudiente.parentesco or "—" }}
-                            </td>
-
-                            <td>
-
-                                {% if acudiente.usuario and acudiente.usuario.is_active %}
-
-                                    <span class="badge bg-success">
-                                        Activo
-                                    </span>
-
+                                {% if acudiente.parentesco %}
+                                    <span class="badge bg-secondary">{{ acudiente.parentesco }}</span>
                                 {% else %}
-
-                                    <span class="badge bg-danger">
-                                        Inactivo
-                                    </span>
-
+                                    <span class="text-muted">—</span>
                                 {% endif %}
-
                             </td>
 
                             <td>
+                                {% if acudiente.usuario and acudiente.usuario.is_active %}
+                                    <span class="badge bg-success">Activo</span>
+                                {% else %}
+                                    <span class="badge bg-danger">Inactivo</span>
+                                {% endif %}
+                            </td>
 
-                                {% if tiene_permiso('secretaria.editar_acudientes') %}
+                            <td>
+                                {% if puede_editar_acudiente or tiene_permiso('secretaria.editar_acudientes') %}
                                 <a href="{{ url_for('colegio.editar_acudiente', id=acudiente.id) }}"
-                                   class="btn btn-sm btn-outline-primary me-1"
-                                   title="Editar">
-
+                                   class="btn btn-sm btn-outline-primary me-1" title="Editar">
                                     <i class="bi bi-pencil"></i>
-
                                 </a>
                                 {% endif %}
 
-                                {% if tiene_permiso('secretaria.eliminar_acudientes') %}
+                                {% if puede_eliminar_acudiente or tiene_permiso('secretaria.eliminar_acudientes') %}
                                 <form action="{{ url_for('colegio.eliminar_acudiente', id=acudiente.id) }}"
-                                      method="POST"
-                                      class="d-inline">
-
-                                    <button type="submit"
-                                            class="btn btn-sm btn-outline-danger"
-                                            onclick="return confirm('¿Está seguro de eliminar este acudiente?')">
-
+                                      method="POST" class="d-inline">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm btn-outline-danger"
+                                            onclick="return confirm('¿Está seguro de eliminar este acudiente?')"
+                                            title="Eliminar">
                                         <i class="bi bi-trash"></i>
-
                                     </button>
-
                                 </form>
                                 {% endif %}
-
                             </td>
-
                         </tr>
-
                         {% endfor %}
-
                     </tbody>
-
                 </table>
-
             </div>
-
         {% endif %}
-
     </div>
-
 </div>
 
 {% endblock %}

@@ -3,61 +3,21 @@
 {% block title %}Mis Permisos | SistPROF{% endblock %}
 
 {% block docente_content %}
-
 <div class="container-fluid px-4 py-4">
+    <!-- ✅ CABECERA CON BOTÓN DE NUEVO PERMISO -->
     <div class="d-flex justify-content-between align-items-center mb-4">
-        <h1 class="h3 mb-0">Gestión de Mis Permisos</h1>
+        <h1 class="h3 mb-0 text-gray-800">
+            <i class="bi bi-calendar-check me-2"></i>Gestión de Mis Permisos
+        </h1>
+        <a href="{{ url_for('docente.nuevo_permiso_docente') }}" class="btn btn-primary btn-sm">
+            <i class="bi bi-plus-lg"></i> Solicitar Nuevo Permiso
+        </a>
     </div>
 
-    <!-- 1. FORMULARIO PARA SOLICITAR (Integrado) -->
-    <div class="card border-0 shadow-sm rounded-4 mb-4">
-        <div class="card-header bg-primary text-white rounded-top-4 p-3">
-            <h5 class="mb-0"><i class="bi bi-plus-circle me-2"></i>Solicitar Nuevo Permiso</h5>
-        </div>
-        <div class="card-body p-4">
-            <form method="POST" action="{{ url_for('docente.nuevo_permiso_docente') }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-
-                <div class="row g-3">
-                    <div class="col-md-4">
-                        <label class="form-label fw-semibold">Tipo de Permiso <span class="text-danger">*</span></label>
-                        <select name="tipo" class="form-select" required>
-                            <option value="">Seleccione un tipo</option>
-                            <option value="enfermedad">🏥 Enfermedad</option>
-                            <option value="personal">👤 Personal</option>
-                            <option value="estudio">📚 Estudio</option>
-                            <option value="familiar">👨‍👩‍👧 Familiar</option>
-                            <option value="otro">📌 Otro</option>
-                        </select>
-                    </div>
-                    <div class="col-md-3">
-                        <label class="form-label fw-semibold">Fecha Inicio <span class="text-danger">*</span></label>
-                        <input type="date" name="fecha_inicio" class="form-control" required>
-                    </div>
-                    <div class="col-md-3">
-                        <label class="form-label fw-semibold">Fecha Fin <span class="text-danger">*</span></label>
-                        <input type="date" name="fecha_fin" class="form-control" required>
-                    </div>
-                    <div class="col-md-2 d-flex align-items-end">
-                        <button type="submit" class="btn btn-primary w-100">
-                            <i class="bi bi-send me-1"></i> Enviar
-                        </button>
-                    </div>
-                </div>
-                <div class="row g-3 mt-1">
-                    <div class="col-12">
-                        <label class="form-label fw-semibold">Observación</label>
-                        <textarea name="observacion" class="form-control" rows="2" placeholder="Motivo del permiso..."></textarea>
-                    </div>
-                </div>
-            </form>
-        </div>
-    </div>
-
-    <!-- 2. TABLA DE HISTORIAL -->
+    <!-- ✅ TABLA DE HISTORIAL -->
     <div class="card border-0 shadow-sm rounded-4">
         <div class="card-body p-4">
-            <h5 class="mb-3">Historial de Permisos</h5>
+            <h5 class="mb-3 fw-bold text-primary">Historial de Permisos</h5>
             <div class="table-responsive">
                 <table class="table table-hover align-middle">
                     <thead class="table-light">
@@ -68,7 +28,7 @@
                             <th><i class="bi bi-tag"></i> Tipo</th>
                             <th><i class="bi bi-chat"></i> Observación</th>
                             <th><i class="bi bi-check-circle"></i> Estado</th>
-                            <th><i class="bi bi-trash"></i> Acciones</th>
+                            <th><i class="bi bi-tools"></i> Acciones</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -94,15 +54,23 @@
                             </td>
                             <td class="text-nowrap">
                                 <!-- 🖨️ BOTÓN DE IMPRIMIR -->
-                                <a href="{{ url_for('docente.imprimir_permiso_docente', id=permiso.id) }}" target="_blank" class="btn btn-sm btn-outline-secondary me-1" title="Imprimir">
+                                <a href="{{ url_for('docente.imprimir_permiso_docente', id=permiso.id) }}"
+                                   target="_blank"
+                                   class="btn btn-sm btn-outline-secondary me-1"
+                                   title="Imprimir Permiso">
                                     <i class="bi bi-printer"></i>
                                 </a>
 
                                 <!-- 🗑️ BOTÓN DE ELIMINAR (Solo si está pendiente y es futuro) -->
                                 {% if permiso.fecha_inicio > hoy and permiso.estado == 'pendiente' %}
-                                <form method="POST" action="{{ url_for('docente.eliminar_permiso_docente', permiso_id=permiso.id) }}" class="d-inline">
+                                <form method="POST"
+                                      action="{{ url_for('docente.eliminar_permiso_docente', permiso_id=permiso.id) }}"
+                                      class="d-inline">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                    <button type="submit" class="btn btn-sm btn-outline-danger" onclick="return confirm('¿Está seguro de eliminar este permiso?')" title="Eliminar">
+                                    <button type="submit"
+                                            class="btn btn-sm btn-outline-danger"
+                                            onclick="return confirm('¿Está seguro de eliminar esta solicitud?')"
+                                            title="Eliminar Solicitud">
                                         <i class="bi bi-trash"></i>
                                     </button>
                                 </form>
@@ -111,7 +79,10 @@
                         </tr>
                         {% else %}
                         <tr>
-                            <td colspan="7" class="text-center py-4 text-muted">No tienes permisos registrados.</td>
+                            <td colspan="7" class="text-center py-4 text-muted">
+                                <i class="bi bi-inbox display-6 d-block mb-2"></i>
+                                No tienes permisos registrados.
+                            </td>
                         </tr>
                         {% endfor %}
                     </tbody>
@@ -120,5 +91,4 @@
         </div>
     </div>
 </div>
-
 {% endblock %}

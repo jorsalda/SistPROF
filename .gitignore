@@ -68,3 +68,9 @@ htmlcov/
 # Backups de BD (nunca subir a Git, contienen datos reales)
 backups/
 *.sql
+*.dump
+backup_*
+drift_supabase.md
+supabase_schema_capture.txt
+hoy
+deploy_seguro_supabase.sh

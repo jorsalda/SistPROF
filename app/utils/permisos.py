@@ -118,3 +118,29 @@ def requiere_permiso(clave):
             return f(*args, **kwargs)
         return wrapper
     return decorator
+
+
+def requiere_permiso_o_roles(clave, roles=()):
+    """Como requiere_permiso, pero permite ademas a los roles indicados.
+
+    Uso:
+        @login_required
+        @requiere_permiso_o_roles('secretaria.ver_acudientes', ('coordinador',))
+        def lista_acudientes():
+            ...
+    """
+    def decorator(f):
+        @wraps(f)
+        def wrapper(*args, **kwargs):
+            if getattr(current_user, 'rol', None) in roles:
+                return f(*args, **kwargs)
+
+            if getattr(current_user, 'es_admin_colegio', False):
+                return f(*args, **kwargs)
+
+            if not tiene_permiso(current_user, clave):
+                abort(403)
+
+            return f(*args, **kwargs)
+        return wrapper
+    return decorator

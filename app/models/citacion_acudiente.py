@@ -16,8 +16,19 @@ class CitacionAcudiente(db.Model):
         default="PENDIENTE"
     )
 
-    # ✅ NUEVA COLUMNA AGREGADA
+    # ✅ NUEVA COLUMNA AGREGADA (Conciliación con BD)
     fecha_notificacion = db.Column(db.DateTime)
+
+    # ✅ COLUMNAS FALTANTES AGREGADAS (Conciliación con BD)
+    asistio = db.Column(db.Boolean, server_default=db.text("false"))
+    observaciones = db.Column(db.Text)
+    fecha = db.Column(db.Date, server_default=db.func.current_date())
+    notificado_inasistencia = db.Column(db.Boolean, server_default=db.text("false"))
+    registrado_por = db.Column(
+        db.Integer,
+        db.ForeignKey("usuarios.id", ondelete="SET NULL")
+    )
+    fecha_asistencia = db.Column(db.DateTime)
 
     fecha_creacion = db.Column(
         db.DateTime,

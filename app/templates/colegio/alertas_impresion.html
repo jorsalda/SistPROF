@@ -1,0 +1,130 @@
+{% extends layout %}
+
+{% block colegio_page_title %}
+Alertas de Impresión - Observadores
+{% endblock %}
+
+{% block colegio_content %}
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h2 class="h4 mb-0">
+        <i class="bi bi-printer"></i> Observadores Pendientes de Impresión
+    </h2>
+    <span class="badge bg-danger fs-6" id="alertas-pendientes-count">{{ alertas|length }} Pendientes</span>
+</div>
+
+{% if alertas %}
+    <div class="row g-3">
+        {% for alerta in alertas %}
+        <div class="col-md-12 col-lg-6" id="alerta-card-{{ alerta.id }}">
+            <div class="card h-100 shadow-sm border-start border-4 border-primary">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between align-items-start mb-3">
+                        <h5 class="card-title mb-0 text-primary">
+                            <i class="bi bi-file-earmark-text"></i> Observador Pendiente
+                        </h5>
+                        <small class="text-muted">{{ alerta.fecha_creacion.strftime('%d/%m/%Y %H:%M') }}</small>
+                    </div>
+                    
+                    <p class="card-text mb-3">
+                        <strong>{{ alerta.descripcion }}</strong>
+                    </p>
+                    
+                    <div class="d-flex gap-2 mt-3">
+                        <!-- ✅ MARCAR COMO IMPRESA Y ABRIR PDF -->
+                        <form method="POST"
+                              action="{{ url_for('colegio.marcar_e_imprimir', alerta_id=alerta.id) }}"
+                              target="_blank"
+                              class="marcar-e-imprimir-form"
+                              data-alerta-id="{{ alerta.id }}"
+                              data-pdf-url="{{ url_for('docente.observador_pdf', estudiante_id=alerta.estudiante_id, novedad_id=alerta.novedad_id_extraido) }}"
+                              style="display:inline;">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                            <button type="submit" class="btn btn-primary">
+                                <i class="bi bi-printer-fill"></i> Imprimir PDF
+                            </button>
+                        </form>
+                        
+                        <!-- Botón para marcar como atendida -->
+                        <form method="POST" action="{{ url_for('colegio.marcar_alerta_atendida', alerta_id=alerta.id) }}" style="display:inline;">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                            <button type="submit" class="btn btn-outline-success" onclick="return confirm('¿Confirmar que ya imprimió este documento?')">
+                                <i class="bi bi-check-lg"></i> Marcar Impreso
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+{% else %}
+    <div class="alert alert-success d-flex align-items-center">
+        <i class="bi bi-check-circle-fill me-2 fs-4"></i>
+        <div>
+            <strong>¡Todo al día!</strong><br>
+            No hay observadores pendientes de impresión en este momento.
+        </div>
+    </div>
+{% endif %}
+
+<script>
+document.querySelectorAll('form.marcar-e-imprimir-form').forEach(form => {
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+
+        const alertaId = form.dataset.alertaId;
+        const pdfUrl = form.dataset.pdfUrl;
+
+        // 1. Abrir el PDF en nueva pestaña (GET directo a la ruta del PDF)
+        if (pdfUrl) {
+            window.open(pdfUrl, '_blank');
+        }
+
+        // 2. Marcar como impresa en segundo plano
+        const formData = new FormData(form);
+        try {
+            const response = await fetch(form.action, {
+                method: 'POST',
+                body: formData,
+                headers: {'X-Requested-With': 'XMLHttpRequest'}
+            });
+
+            if (response.ok) {
+                // 3. Eliminar la tarjeta con animación
+                const card = document.getElementById(`alerta-card-${alertaId}`);
+                if (card) {
+                    card.style.transition = 'opacity 0.5s, transform 0.5s';
+                    card.style.opacity = '0';
+                    card.style.transform = 'translateX(20px)';
+                    setTimeout(() => card.remove(), 500);
+                }
+
+                // 4. Actualizar contador lateral del menú
+                document.querySelectorAll('.badge-alertas-count').forEach(badge => {
+                    let count = parseInt(badge.textContent) || 0;
+                    const nuevo = Math.max(0, count - 1);
+                    if (nuevo > 0) {
+                        badge.textContent = nuevo;
+                    } else {
+                        badge.remove();
+                    }
+                });
+
+                // 5. Actualizar contador superior de la página
+                const contadorPagina = document.getElementById('alertas-pendientes-count');
+                if (contadorPagina) {
+                    let count = parseInt(contadorPagina.textContent) || 0;
+                    contadorPagina.textContent = `${Math.max(0, count - 1)} Pendientes`;
+                }
+            } else {
+                console.error('No se pudo marcar la alerta:', response.status);
+            }
+        } catch (err) {
+            console.error('Error marcando alerta:', err);
+        }
+    });
+});
+</script>
+
+{% endblock %}
