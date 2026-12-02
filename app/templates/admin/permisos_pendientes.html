@@ -1,0 +1,153 @@
+{% extends "admin/admin_base.html" %}
+
+{% block admin_page_title %}Permisos Pendientes{% endblock %}
+
+{% block admin_content %}
+<div class="container-fluid px-4 py-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h1 class="h3 mb-1"><i class="bi bi-clipboard-check me-2"></i>Permisos Pendientes</h1>
+            <p class="text-muted mb-0">Visión global de todos los colegios</p>
+        </div>
+        <span class="badge bg-danger fs-6 px-3 py-2">
+            Pendientes: <span id="total-pendientes-admin">{{ total_pendientes }}</span>
+        </span>
+    </div>
+
+    <div class="card shadow-sm border-0">
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Colegio</th>
+                            <th>Docente</th>
+                            <th>Tipo</th>
+                            <th>Inicio</th>
+                            <th>Fin</th>
+                            <th>Días</th>
+                            <th>Horas</th>
+                            <th>Solicitud</th>
+                            <th>Observación</th>
+                            <th>Estado</th>
+                            <th class="text-end">Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody id="permisos-pendientes-body">
+                        {% for permiso, colegio_nombre in permisos %}
+                        <tr id="permiso-row-{{ permiso.id }}">
+                            <td>{{ colegio_nombre }}</td>
+                            <td>
+                                {% if permiso.docente %}
+                                    {{ permiso.docente.nombre_completo if permiso.docente.nombre_completo else (permiso.docente.nombre ~ ' ' ~ (permiso.docente.apellido or '')) }}
+                                {% else %}
+                                    —
+                                {% endif %}
+                            </td>
+                            <td><span class="badge bg-info text-dark rounded-pill">{{ permiso.tipo|title }}</span></td>
+                            <td>{{ permiso.fecha_inicio.strftime('%d/%m/%Y') if permiso.fecha_inicio else '—' }}</td>
+                            <td>{{ permiso.fecha_fin.strftime('%d/%m/%Y') if permiso.fecha_fin else '—' }}</td>
+                            <td>{{ permiso.total_dias if permiso.total_dias is not none else 'N/A' }}</td>
+                            <td>{{ permiso.total_horas if permiso.total_horas is not none else 'N/A' }}</td>
+                            <td>{{ permiso.fecha_solicitud.strftime('%d/%m/%Y') if permiso.fecha_solicitud else '—' }}</td>
+                            <td>
+                                {% if permiso.observacion %}
+                                    <span title="{{ permiso.observacion }}">{{ permiso.observacion|truncate(40) }}</span>
+                                {% else %}
+                                    —
+                                {% endif %}
+                            </td>
+                            <td><span class="badge bg-warning text-dark rounded-pill">Pendiente</span></td>
+                            <td class="text-end text-nowrap">
+                                <form action="{{ url_for('admin.autorizar_permiso', id=permiso.id) }}"
+                                      method="POST"
+                                      class="d-inline permiso-admin-form"
+                                      data-permiso-id="{{ permiso.id }}"
+                                      data-confirm="¿Autorizar este permiso?">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                                    <button type="submit" class="btn btn-sm btn-success" title="Autorizar">
+                                        <i class="bi bi-check-lg"></i>
+                                    </button>
+                                </form>
+                                <form action="{{ url_for('admin.rechazar_permiso', id=permiso.id) }}"
+                                      method="POST"
+                                      class="d-inline permiso-admin-form"
+                                      data-permiso-id="{{ permiso.id }}"
+                                      data-confirm="¿Rechazar este permiso?">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                                    <button type="submit" class="btn btn-sm btn-danger" title="Rechazar">
+                                        <i class="bi bi-x-lg"></i>
+                                    </button>
+                                </form>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr id="permisos-empty-row">
+                            <td colspan="11" class="text-center py-4 text-muted">No hay permisos pendientes.</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+document.querySelectorAll('.permiso-admin-form').forEach(form => {
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const confirmMsg = form.dataset.confirm || '¿Confirmar acción?';
+        if (!confirm(confirmMsg)) return;
+
+        const permisoId = form.dataset.permisoId;
+        const row = document.getElementById(`permiso-row-${permisoId}`);
+        const formData = new FormData(form);
+
+        try {
+            const response = await fetch(form.action, {
+                method: 'POST',
+                body: formData,
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            });
+
+            if (!response.ok) {
+                console.error('Error procesando permiso:', response.status);
+                return;
+            }
+
+            if (row) {
+                row.style.transition = 'opacity 0.3s, transform 0.3s';
+                row.style.opacity = '0';
+                row.style.transform = 'translateX(20px)';
+                setTimeout(() => {
+                    row.remove();
+                    const body = document.getElementById('permisos-pendientes-body');
+                    if (body && body.querySelectorAll('tr[id^="permiso-row-"]').length === 0) {
+                        body.innerHTML = '<tr id="permisos-empty-row"><td colspan="11" class="text-center py-4 text-muted">No hay permisos pendientes.</td></tr>';
+                    }
+                }, 300);
+            }
+
+            document.querySelectorAll('.badge-permisos-pendientes-admin').forEach(badge => {
+                const current = parseInt(badge.textContent, 10) || 0;
+                const next = Math.max(0, current - 1);
+                if (next > 0) {
+                    badge.textContent = next;
+                } else {
+                    badge.remove();
+                }
+            });
+
+            const total = document.getElementById('total-pendientes-admin');
+            if (total) {
+                const current = parseInt(total.textContent, 10) || 0;
+                total.textContent = Math.max(0, current - 1);
+            }
+        } catch (err) {
+            console.error('Error:', err);
+        }
+    });
+});
+</script>
+{% endblock %}

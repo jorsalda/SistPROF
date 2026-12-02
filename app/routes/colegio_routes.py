@@ -3,6 +3,7 @@ from flask_login import login_required, current_user
 from datetime import datetime, timedelta
 from werkzeug.security import generate_password_hash
 from sqlalchemy import func
+from sqlalchemy.orm import joinedload
 from app.models.coordinador import Coordinador
 from app.extensions import db
 from app.utils.permisos import requiere_permiso, requiere_permiso_o_roles, tiene_permiso
@@ -45,6 +46,7 @@ from app.services.colegio_usuarios_service import (
 from app.utils.permisos_catalogo import CATALOGO, catalogo_por_grupo
 from app.models.permiso_usuario import PermisoUsuario
 from app.models.alerta import Alerta  # ✅ AGREGAR ESTA LÍNEA
+from app.models.novedad import Novedad
 colegio_bp = Blueprint(
     "colegio",
     __name__,
@@ -76,7 +78,7 @@ def dashboard():
         Permiso.fecha_fin >= hoy
     ).count()
 
-    permisos_pendientes = Permiso.query.filter(
+    permisos_futuros = Permiso.query.filter(
         Permiso.colegio_id == current_user.colegio_id,
         Permiso.fecha_inicio > hoy
     ).count()
@@ -103,7 +105,7 @@ def dashboard():
         total_estudiantes=total_estudiantes,
         total_permisos=total_permisos,
         permisos_activos=permisos_activos,
-        permisos_pendientes=permisos_pendientes,
+        permisos_futuros=permisos_futuros,
         ultimos_permisos=ultimos_permisos,
         hoy=hoy
     )
@@ -1449,9 +1451,118 @@ def citaciones():
 @colegio_bp.route("/convivencia")
 @login_required
 def convivencia():
-    flash("El módulo de Convivencia está en construcción.", "info")
-    return redirect(
-        url_for('secretaria.dashboard') if current_user.rol == 'secretaria' else url_for('colegio.dashboard'))
+    if current_user.rol not in ['admin_colegio', 'superadmin']:
+        abort(403)
+
+    novedades_raw = Novedad.query.options(
+        joinedload(Novedad.estudiante).joinedload(Estudiante.grupo_rel)
+    ).join(Estudiante).filter(
+        Estudiante.colegio_id == current_user.colegio_id
+    ).order_by(Novedad.fecha.desc(), Novedad.id.desc()).all()
+
+    novedades_agrupadas = {}
+    for nov in novedades_raw:
+        est_id = nov.estudiante.id
+        if est_id not in novedades_agrupadas:
+            novedades_agrupadas[est_id] = {
+                'estudiante': nov.estudiante,
+                'novedades': []
+            }
+        novedades_agrupadas[est_id]['novedades'].append(nov)
+
+    alertas_activas = Alerta.query.options(
+        joinedload(Alerta.estudiante).joinedload(Estudiante.grupo_rel),
+        joinedload(Alerta.usuario_atencion)
+    ).join(Estudiante).filter(
+        Estudiante.colegio_id == current_user.colegio_id,
+        Alerta.activa == True,
+        Alerta.tipo != 'IMPRESION_OBSERVADOR'
+    ).order_by(Alerta.fecha_creacion.desc()).all()
+
+    estudiantes_filtro_map = {}
+    for item in novedades_agrupadas.values():
+        est = item['estudiante']
+        grupo = est.grupo_rel
+        grupo_id = grupo.id if grupo else None
+        grado = f"{grupo.grado}{grupo.nombre}" if grupo else (est.grado or 'Sin grado')
+        estudiantes_filtro_map[est.id] = {
+            'id': est.id,
+            'nombre': f"{est.apellido}, {est.nombre}",
+            'grado': grado,
+            'grupo_id': grupo_id
+        }
+    for alerta in alertas_activas:
+        est = alerta.estudiante
+        if est and est.id not in estudiantes_filtro_map:
+            grupo = est.grupo_rel
+            grupo_id = grupo.id if grupo else None
+            grado = f"{grupo.grado}{grupo.nombre}" if grupo else (est.grado or 'Sin grado')
+            estudiantes_filtro_map[est.id] = {
+                'id': est.id,
+                'nombre': f"{est.apellido}, {est.nombre}",
+                'grado': grado,
+                'grupo_id': grupo_id
+            }
+    estudiantes_filtro = sorted(estudiantes_filtro_map.values(), key=lambda x: (x['nombre'] or '').lower())
+
+    grupos_filtro_map = {}
+    for e in estudiantes_filtro_map.values():
+        key = e['grupo_id'] if e['grupo_id'] is not None else 'sin_grupo'
+        if key not in grupos_filtro_map:
+            grupos_filtro_map[key] = {
+                'id': e['grupo_id'] if e['grupo_id'] is not None else '',
+                'nombre': e['grado']
+            }
+    grupos_filtro = sorted(grupos_filtro_map.values(), key=lambda x: str(x['nombre']).lower())
+
+    return render_template(
+        "colegio/convivencia.html",
+        novedades_agrupadas=list(novedades_agrupadas.values()),
+        alertas_activas=alertas_activas,
+        estudiantes_filtro=estudiantes_filtro,
+        grupos_filtro=grupos_filtro,
+        total_novedades=len(novedades_raw),
+        total_alertas=len(alertas_activas)
+    )
+
+
+@colegio_bp.route("/convivencia/alerta/<int:alerta_id>/resolver", methods=["POST"])
+@login_required
+def resolver_alerta_convivencia(alerta_id):
+    if current_user.rol not in ['admin_colegio', 'superadmin']:
+        abort(403)
+
+    alerta = Alerta.query.get_or_404(alerta_id)
+    if not alerta.estudiante or alerta.estudiante.colegio_id != current_user.colegio_id:
+        abort(403)
+
+    constancia = request.form.get('constancia', '').strip()
+    if not constancia:
+        flash("Debes registrar la constancia de lo realizado.", "warning")
+        return redirect(url_for('colegio.convivencia'))
+
+    try:
+        descripcion_original = alerta.descripcion or ''
+        marca = datetime.now().strftime('%d/%m/%Y %H:%M')
+        usuario_nombre = getattr(current_user, 'nombre_completo', None) or getattr(current_user, 'nombre', '') or current_user.email
+        bloque = f"[RESOLUCIÓN {marca} - {usuario_nombre}]: {constancia}"
+        alerta.descripcion = f"{descripcion_original}\n\n{bloque}" if descripcion_original else bloque
+
+        estaba_atendida = bool(alerta.atendida)
+        alerta.atendida = True
+        alerta.activa = True
+        alerta.atendida_por = current_user.id
+        alerta.fecha_atencion = datetime.now()
+        db.session.commit()
+        if estaba_atendida:
+            flash("✅ Constancia registrada.", "success")
+        else:
+            flash("✅ Alerta atendida y constancia registrada.", "success")
+    except Exception as e:
+        db.session.rollback()
+        flash(f"Error al resolver la alerta: {str(e)}", "danger")
+
+    return redirect(url_for('colegio.convivencia'))
 
 
 @colegio_bp.route("/seguimiento")
@@ -2109,7 +2220,6 @@ def _cargar_datos_carga_academica(sede_id=None, jornada_id=None, grado_url=None)
     """
     from app.models.grupo_materia import GrupoMateria
     from app.models.plan_estudios import PlanEstudios
-    from sqlalchemy import func
     import re
 
     colegio_id = current_user.colegio_id

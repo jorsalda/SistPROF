@@ -1,0 +1,299 @@
+{% extends "colegio/colegio_base.html" %}
+
+{% block colegio_page_title %}Convivencia - Observaciones{% endblock %}
+
+{% block colegio_content %}
+<div class="container-fluid px-4 py-4">
+    <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
+        <div>
+            <h2 class="h4 mb-1"><i class="bi bi-journal-check me-2"></i>Observaciones de Convivencia</h2>
+            <p class="text-muted mb-0">Historial por estudiante y alertas ligadas del colegio.</p>
+        </div>
+        <div class="d-flex gap-2">
+            <span class="badge bg-secondary fs-6 px-3 py-2">Observaciones: {{ total_novedades }}</span>
+            <span class="badge bg-danger fs-6 px-3 py-2">Alertas activas: {{ total_alertas }}</span>
+        </div>
+    </div>
+
+    <div class="card shadow-sm mb-4">
+        <div class="card-body py-3">
+            <div class="row g-2">
+                <div class="col-md-6">
+                    <label for="filtroGrupoConvivencia" class="form-label fw-semibold mb-1">
+                        <i class="bi bi-funnel me-1"></i>Filtrar por grupo
+                    </label>
+                    <select id="filtroGrupoConvivencia" class="form-select">
+                        <option value="">Todos los grupos</option>
+                        {% for g in grupos_filtro %}
+                        <option value="{{ g.id }}">{{ g.nombre }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-6">
+                    <label for="filtroEstudianteConvivencia" class="form-label fw-semibold mb-1">
+                        <i class="bi bi-person me-1"></i>Filtrar por estudiante
+                    </label>
+                    <select id="filtroEstudianteConvivencia" class="form-select">
+                        <option value="">Todos los estudiantes</option>
+                        {% for est in estudiantes_filtro %}
+                        <option value="{{ est.id }}" data-grupo-id="{{ est.grupo_id if est.grupo_id is not none else '' }}">{{ est.nombre }} - {{ est.grado }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row g-4">
+        <div class="col-lg-5">
+            <div class="card shadow-sm border-danger h-100">
+                <div class="card-header bg-danger text-white py-2 d-flex justify-content-between align-items-center">
+                    <h6 class="mb-0"><i class="bi bi-exclamation-triangle-fill me-1"></i>Alertas Ligadas</h6>
+                    <span class="badge bg-light text-dark">Total: {{ total_alertas }}</span>
+                </div>
+                <div class="card-body">
+                    {% for alerta in alertas_activas %}
+                    {% set partes = alerta.descripcion.split('[RESOLUCIÓN') %}
+                    {% set descripcion_base = partes[0].strip() %}
+                    {% set tiene_resolucion = partes|length > 1 %}
+                    {% set est = alerta.estudiante %}
+                    {% set grado_est = (est.grupo_rel.grado ~ est.grupo_rel.nombre) if est.grupo_rel else (est.grado or 'Sin grado') %}
+                    <div class="mb-2 p-2 bg-light rounded border-start {% if alerta.atendida %}border-success{% else %}border-danger{% endif %} border-3 alerta-item-convivencia" data-estudiante-id="{{ alerta.estudiante_id }}" data-grupo-id="{{ est.grupo_rel.id if est.grupo_rel else '' }}">
+                        <div class="d-flex justify-content-between align-items-start gap-2">
+                            <div class="w-100">
+                                <div class="d-flex align-items-center gap-2 flex-wrap">
+                                    <strong class="{% if alerta.atendida %}text-success{% else %}text-danger{% endif %}" style="font-size: 0.9rem;">
+                                        {{ est.apellido }}, {{ est.nombre }}
+                                    </strong>
+                                    <span class="badge bg-primary">Grado {{ grado_est }}</span>
+                                    {% if alerta.atendida %}
+                                    <span class="badge bg-success">Atendida</span>
+                                    {% else %}
+                                    <span class="badge bg-warning text-dark">Pendiente</span>
+                                    {% endif %}
+                                </div>
+                                <div class="small text-muted">
+                                    {{ alerta.tipo }} · {{ alerta.fecha_creacion.strftime('%d/%m/%Y %H:%M') if alerta.fecha_creacion else '' }}
+                                </div>
+                                {% if alerta.atendida and alerta.usuario_atencion %}
+                                <div class="small text-muted">Última atención: {{ alerta.usuario_atencion.nombre }}</div>
+                                {% endif %}
+                                <div class="small mt-1" style="white-space: pre-wrap;">{{ descripcion_base }}</div>
+                            </div>
+                            <button type="button" class="btn btn-sm {% if alerta.atendida %}btn-outline-success{% else %}btn-outline-danger{% endif %} flex-shrink-0"
+                                    data-bs-toggle="collapse" data-bs-target="#resolverAlerta{{ alerta.id }}"
+                                    aria-expanded="false" aria-controls="resolverAlerta{{ alerta.id }}">
+                                {% if alerta.atendida %}Agregar constancia{% else %}Resolver{% endif %}
+                            </button>
+                        </div>
+
+                        {% if tiene_resolucion %}
+                        <div class="mt-2 p-2 border rounded bg-white">
+                            <small class="text-success fw-bold d-block mb-1"><i class="bi bi-check-circle-fill me-1"></i>Constancia(s) registrada(s)</small>
+                            <small class="text-muted" style="white-space: pre-wrap;">{{ '[RESOLUCIÓN' ~ partes[1:]|join('[RESOLUCIÓN') }}</small>
+                        </div>
+                        {% endif %}
+
+                        <div class="collapse mt-2" id="resolverAlerta{{ alerta.id }}">
+                            <form method="POST" action="{{ url_for('colegio.resolver_alerta_convivencia', alerta_id=alerta.id) }}" class="p-2 border rounded bg-white">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                                <label for="constancia{{ alerta.id }}" class="form-label fw-semibold small mb-1">Constancia de lo realizado</label>
+                                <textarea id="constancia{{ alerta.id }}" name="constancia" class="form-control form-control-sm mb-2" rows="3" required placeholder="Describe qué se hizo..."></textarea>
+                                <div class="d-flex gap-2 justify-content-end">
+                                    <button type="button" class="btn btn-sm btn-outline-secondary"
+                                            data-bs-toggle="collapse" data-bs-target="#resolverAlerta{{ alerta.id }}">
+                                        Cancelar
+                                    </button>
+                                    <button type="submit" class="btn btn-sm {% if alerta.atendida %}btn-success{% else %}btn-danger{% endif %}">
+                                        {% if alerta.atendida %}Guardar constancia{% else %}Guardar y Resolver{% endif %}
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                    {% else %}
+                    <div class="text-center text-muted py-3">
+                        <i class="bi bi-check-circle fs-4 d-block mb-1"></i>
+                        No hay alertas activas.
+                    </div>
+                    {% endfor %}
+                    <div id="mensajeNoAlertasFiltro" class="text-center text-muted py-3" style="display:none;">
+                        No hay alertas para el filtro seleccionado.
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-lg-7">
+            <div class="card shadow-sm border-dark h-100">
+                <div class="card-header bg-dark text-white py-2">
+                    <h6 class="mb-0"><i class="bi bi-list-ul me-1"></i>Historial por Estudiante</h6>
+                </div>
+                <div class="card-body p-0">
+                    <div class="accordion accordion-flush" id="accordionNovedadesAdmin">
+                        {% for item in novedades_agrupadas %}
+                        {% set est = item.estudiante %}
+                        {% set grado_est = (est.grupo_rel.grado ~ est.grupo_rel.nombre) if est.grupo_rel else (est.grado or 'Sin grado') %}
+                        <div class="accordion-item historial-item-convivencia" data-estudiante-id="{{ est.id }}" data-grupo-id="{{ est.grupo_rel.id if est.grupo_rel else '' }}">
+                            <h2 class="accordion-header" id="headingEst{{ est.id }}">
+                                <button class="accordion-button collapsed py-2 px-3" type="button"
+                                        data-bs-toggle="collapse"
+                                        data-bs-target="#collapseEst{{ est.id }}"
+                                        aria-expanded="false"
+                                        aria-controls="collapseEst{{ est.id }}">
+                                    <div class="d-flex justify-content-between w-100 me-3 align-items-center gap-2">
+                                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                                            <strong style="font-size: 0.9rem;">{{ est.apellido }}, {{ est.nombre }}</strong>
+                                            <span class="badge bg-primary">Grado {{ grado_est }}</span>
+                                        </div>
+                                        <div>
+                                            <span class="badge bg-secondary">{{ item.novedades|length }} Observaciones</span>
+                                        </div>
+                                    </div>
+                                </button>
+                            </h2>
+                            <div id="collapseEst{{ est.id }}" class="accordion-collapse collapse"
+                                 aria-labelledby="headingEst{{ est.id }}"
+                                 data-bs-parent="#accordionNovedadesAdmin">
+                                <div class="accordion-body p-0">
+                                    <table class="table table-sm table-hover mb-0 align-middle">
+                                        <thead class="table-light">
+                                            <tr>
+                                                <th class="ps-3">Fecha</th>
+                                                <th>Tipo</th>
+                                                <th>Gravedad</th>
+                                                <th class="pe-3">Acciones</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {% for nov in item.novedades %}
+                                            <tr>
+                                                <td class="ps-3">{{ nov.fecha.strftime('%d/%m/%Y') if nov.fecha else '' }}</td>
+                                                <td><span class="badge bg-secondary">{{ nov.tipo_novedad.value if nov.tipo_novedad else nov.tipo_novedad }}</span></td>
+                                                <td>
+                                                    <span class="badge {% if nov.gravedad and nov.gravedad.value == 'Tipo 3' %}bg-danger{% elif nov.gravedad and nov.gravedad.value == 'Tipo 2' %}bg-warning text-dark{% else %}bg-info text-dark{% endif %}">
+                                                        {{ nov.gravedad.value if nov.gravedad else nov.gravedad }}
+                                                    </span>
+                                                </td>
+                                                <td class="pe-3 text-nowrap">
+                                                    <button class="btn btn-sm btn-outline-primary py-0 px-2" type="button"
+                                                            data-bs-toggle="modal" data-bs-target="#modalDetalle{{ nov.id }}">
+                                                        <i class="bi bi-eye"></i> Ver
+                                                    </button>
+                                                    <a href="{{ url_for('docente.observador_pdf', estudiante_id=est.id, novedad_id=nov.id) }}"
+                                                       target="_blank"
+                                                       class="btn btn-sm btn-outline-danger py-0 px-2"
+                                                       title="Descargar PDF Oficial">
+                                                        <i class="bi bi-file-earmark-pdf"></i> PDF
+                                                    </a>
+                                                </td>
+                                            </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                        {% else %}
+                        <div class="text-center py-4 text-muted">
+                            <i class="bi bi-inbox fs-3 d-block mb-2"></i>No hay observaciones registradas.
+                        </div>
+                        {% endfor %}
+                        <div id="mensajeNoHistorialFiltro" class="text-center py-4 text-muted" style="display:none;">
+                            No hay observaciones para el filtro seleccionado.
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% for item in novedades_agrupadas %}
+    {% set est = item.estudiante %}
+    {% for nov in item.novedades %}
+    <div class="modal fade" id="modalDetalle{{ nov.id }}" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content border-dark">
+                <div class="modal-header bg-light py-2">
+                    <h6 class="modal-title fw-bold">
+                        Detalle Observación - {{ est.apellido }}, {{ est.nombre }}
+                    </h6>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row mb-2">
+                        <div class="col-md-4"><small class="text-muted d-block">Fecha</small><strong>{{ nov.fecha.strftime('%d/%m/%Y') if nov.fecha else '' }}</strong></div>
+                        <div class="col-md-4"><small class="text-muted d-block">Tipo</small><span class="badge bg-secondary">{{ nov.tipo_novedad.value if nov.tipo_novedad else nov.tipo_novedad }}</span></div>
+                        <div class="col-md-4"><small class="text-muted d-block">Gravedad</small><span class="badge {% if nov.gravedad and nov.gravedad.value == 'Tipo 3' %}bg-danger{% elif nov.gravedad and nov.gravedad.value == 'Tipo 2' %}bg-warning text-dark{% else %}bg-info text-dark{% endif %}">{{ nov.gravedad.value if nov.gravedad else nov.gravedad }}</span></div>
+                    </div>
+                    <hr class="my-2">
+                    <small class="text-muted d-block mb-1">Informe</small>
+                    <div class="p-2 bg-light rounded border" style="white-space: pre-wrap;">{{ nov.informe }}</div>
+                </div>
+                <div class="modal-footer py-1">
+                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cerrar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+{% endfor %}
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const filtroGrupo = document.getElementById('filtroGrupoConvivencia');
+    const filtroEst = document.getElementById('filtroEstudianteConvivencia');
+    if (!filtroGrupo || !filtroEst) return;
+
+    function syncEstudiantes() {
+        const gid = filtroGrupo.value;
+        let selectedVisible = false;
+        filtroEst.querySelectorAll('option').forEach(opt => {
+            if (!opt.value) return;
+            const show = !gid || (opt.dataset.grupoId || '') === gid;
+            opt.hidden = !show;
+            opt.disabled = !show;
+            if (show && opt.selected) selectedVisible = true;
+        });
+        if (!selectedVisible) filtroEst.value = '';
+    }
+
+    function aplicarFiltro() {
+        const gid = filtroGrupo.value;
+        const eid = filtroEst.value;
+        let alertasVisibles = 0;
+        let historialVisible = 0;
+
+        document.querySelectorAll('.alerta-item-convivencia').forEach(el => {
+            const showGrupo = !gid || (el.dataset.grupoId || '') === gid;
+            const showEst = !eid || el.dataset.estudianteId === eid;
+            const show = showGrupo && showEst;
+            el.style.display = show ? '' : 'none';
+            if (show) alertasVisibles++;
+        });
+
+        document.querySelectorAll('.historial-item-convivencia').forEach(el => {
+            const showGrupo = !gid || (el.dataset.grupoId || '') === gid;
+            const showEst = !eid || el.dataset.estudianteId === eid;
+            const show = showGrupo && showEst;
+            el.style.display = show ? '' : 'none';
+            if (show) historialVisible++;
+        });
+
+        const msgAlertas = document.getElementById('mensajeNoAlertasFiltro');
+        const msgHistorial = document.getElementById('mensajeNoHistorialFiltro');
+        const hayAlertas = document.querySelectorAll('.alerta-item-convivencia').length > 0;
+        const hayHistorial = document.querySelectorAll('.historial-item-convivencia').length > 0;
+        if (msgAlertas) msgAlertas.style.display = ((gid || eid) && hayAlertas && alertasVisibles === 0) ? '' : 'none';
+        if (msgHistorial) msgHistorial.style.display = ((gid || eid) && hayHistorial && historialVisible === 0) ? '' : 'none';
+    }
+
+    filtroGrupo.addEventListener('change', function () {
+        syncEstudiantes();
+        aplicarFiltro();
+    });
+    filtroEst.addEventListener('change', aplicarFiltro);
+});
+</script>
+{% endblock %}

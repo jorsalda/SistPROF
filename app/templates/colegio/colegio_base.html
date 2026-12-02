@@ -196,10 +196,23 @@
 
             <!-- Permisos -->
             <li class="menu-item">
-                <a href="{{ url_for('colegio.lista_permisos') }}"
-                   class="menu-link {% if request.endpoint in ['colegio.lista_permisos', 'colegio.nuevo_permiso'] %}active{% endif %}">
-                    <i class="bi bi-clipboard-check"></i> Permisos
+                {% if current_user.is_superadmin %}
+                <a href="{{ url_for('admin.permisos_pendientes') }}"
+                   class="menu-link d-flex justify-content-between align-items-center {% if request.endpoint == 'admin.permisos_pendientes' %}active{% endif %}">
+                    <div><i class="bi bi-clipboard-check"></i> Permisos</div>
+                    {% if permisos_pendientes_admin and permisos_pendientes_admin > 0 %}
+                    <span class="badge bg-danger rounded-pill badge-permisos-pendientes-admin">{{ permisos_pendientes_admin }}</span>
+                    {% endif %}
                 </a>
+                {% else %}
+                <a href="{{ url_for('colegio.lista_permisos') }}"
+                   class="menu-link d-flex justify-content-between align-items-center {% if request.endpoint in ['colegio.lista_permisos', 'colegio.nuevo_permiso'] %}active{% endif %}">
+                    <div><i class="bi bi-clipboard-check"></i> Permisos</div>
+                    {% if permisos_pendientes and permisos_pendientes > 0 %}
+                    <span class="badge bg-danger rounded-pill">{{ permisos_pendientes }}</span>
+                    {% endif %}
+                </a>
+                {% endif %}
             </li>
             <!-- Alertas de observadores (solo secretaría y coordinador) -->
             {% if current_user.rol in ['secretaria', 'coordinador'] %}
@@ -216,33 +229,23 @@
             </li>
             {% endif %}
 
-            <!-- Observador -->
-            <li class="menu-item">
-                <a href="{{ url_for('colegio.observador') }}"
-                   class="menu-link {% if request.endpoint == 'colegio.observador' %}active{% endif %}">
-                    <i class="bi bi-eye-fill"></i> Observador
-                </a>
-            </li>
-
-            <!-- Citaciones -->
-            <li class="menu-item">
-                <a href="{{ url_for('colegio.citaciones') }}"
-                   class="menu-link {% if request.endpoint == 'colegio.citaciones' %}active{% endif %}">
-                    <i class="bi bi-calendar-event-fill"></i> Citaciones
-                </a>
-            </li>
-
             <!-- Convivencia (CON SUBMENÚ DE ALERTAS) -->
             <li class="menu-item has-submenu">
-                <a href="#convivenciaSubmenu" class="menu-link submenu-toggle" data-bs-toggle="collapse" aria-expanded="{% if request.endpoint in ['colegio.convivencia', 'alertas.index'] %}true{% else %}false{% endif %}">
+                <a href="#convivenciaSubmenu" class="menu-link submenu-toggle" data-bs-toggle="collapse" aria-expanded="{% if request.endpoint in ['colegio.convivencia', 'colegio.citaciones', 'alertas.index'] %}true{% else %}false{% endif %}">
                     <i class="bi bi-heart-fill"></i> Convivencia
                     <i class="bi bi-chevron-down ms-auto"></i>
                 </a>
-                <ul class="collapse sub-menu {% if request.endpoint in ['colegio.convivencia', 'alertas.index'] %}show{% endif %}" id="convivenciaSubmenu">
+                <ul class="collapse sub-menu {% if request.endpoint in ['colegio.convivencia', 'colegio.citaciones', 'alertas.index'] %}show{% endif %}" id="convivenciaSubmenu">
                     <li class="menu-item">
                         <a href="{{ url_for('colegio.convivencia') }}"
                            class="menu-link {% if request.endpoint == 'colegio.convivencia' %}active{% endif %}">
                             <i class="bi bi-journal-check me-1"></i> Observaciones
+                        </a>
+                    </li>
+                    <li class="menu-item">
+                        <a href="{{ url_for('colegio.citaciones') }}"
+                           class="menu-link {% if request.endpoint == 'colegio.citaciones' %}active{% endif %}">
+                            <i class="bi bi-calendar-event-fill me-1"></i> Citaciones
                         </a>
                     </li>
                     <li class="menu-item">
@@ -370,31 +373,7 @@
                 {{ current_user.email }}
             </div>
 
-                <!-- 🔔 CAMPANITA DE NOTIFICACIONES -->
-                <div class="dropdown me-3">
-                    <a href="#" class="position-relative text-dark" data-bs-toggle="dropdown" aria-expanded="false">
-                        <i class="bi bi-bell fs-4"></i>
-                        {% if permisos_pendientes and permisos_pendientes > 0 %}
-                            <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" style="font-size: 0.6rem;">
-                                {{ permisos_pendientes }}
-                            </span>
-                        {% endif %}
-                    </a>
-                    <ul class="dropdown-menu dropdown-menu-end shadow">
-                        <li><h6 class="dropdown-header">Notificaciones</h6></li>
-                        {% if permisos_pendientes and permisos_pendientes > 0 %}
-                            <li>
-                                <a class="dropdown-item text-wrap" href="{{ url_for('colegio.lista_permisos') }}">
-                                    Tienes <strong>{{ permisos_pendientes }}</strong> permiso(s) pendiente(s) por autorizar.
-                                </a>
-                            </li>
-                        {% else %}
-                            <li><span class="dropdown-item text-muted">No hay notificaciones nuevas.</span></li>
-                        {% endif %}
-                    </ul>
-                </div>
-
-            </header>
+        </header>
 
         <!-- Contenido -->
         <div class="colegio-main-content">

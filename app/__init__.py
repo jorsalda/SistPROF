@@ -205,4 +205,15 @@ def create_app():
             return dict(layout=layout)
         return dict(layout="colegio/colegio_base.html")
 
+    @app.context_processor
+    def inject_permisos_pendientes_admin():
+        """Contador global de permisos pendientes para Superadmin (todos los colegios)."""
+        from flask_login import current_user
+        from app.models.permiso import Permiso
+
+        if current_user.is_authenticated and getattr(current_user, 'is_superadmin', False):
+            count = Permiso.query.filter_by(estado='pendiente').count()
+            return dict(permisos_pendientes_admin=count)
+        return dict(permisos_pendientes_admin=0)
+
     return app

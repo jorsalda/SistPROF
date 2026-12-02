@@ -298,3 +298,70 @@ def crear_admin_independientes():
     except Exception as e:
         db.session.rollback()
         return f"❌ Error al crear usuario: {str(e)}"
+# ════════════════════════════════════════════════════════════════
+# PERMISOS PENDIENTES (VISIÓN GLOBAL SUPERADMIN)
+# ════════════════════════════════════════════════════════════════
+
+@admin_bp.route("/permisos-pendientes")
+@login_required
+@superuser_required
+def permisos_pendientes():
+    """Listado global de permisos pendientes de todos los colegios."""
+    permisos = (
+        db.session.query(Permiso, Colegio.nombre.label('colegio_nombre'))
+        .join(Docente, Permiso.docente_id == Docente.id)
+        .join(Colegio, Permiso.colegio_id == Colegio.id)
+        .filter(Permiso.estado == 'pendiente')
+        .order_by(
+            Permiso.fecha_solicitud.desc().nullslast(),
+            Permiso.fecha_inicio.desc(),
+            Permiso.id.desc()
+        )
+        .all()
+    )
+
+    return render_template(
+        "admin/permisos_pendientes.html",
+        permisos=permisos,
+        total_pendientes=len(permisos)
+    )
+
+
+@admin_bp.route("/permisos/<int:id>/autorizar", methods=["POST"])
+@login_required
+@superuser_required
+def autorizar_permiso(id):
+    permiso = Permiso.query.get_or_404(id)
+    if permiso.estado != 'pendiente':
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return jsonify({"status": "error", "message": "El permiso ya fue procesado"}), 400
+        flash("El permiso ya fue procesado", "warning")
+        return redirect(url_for('admin.permisos_pendientes'))
+
+    permiso.estado = 'autorizado'
+    db.session.commit()
+
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return jsonify({"status": "ok", "estado": "autorizado"})
+    flash("Permiso autorizado correctamente", "success")
+    return redirect(url_for('admin.permisos_pendientes'))
+
+
+@admin_bp.route("/permisos/<int:id>/rechazar", methods=["POST"])
+@login_required
+@superuser_required
+def rechazar_permiso(id):
+    permiso = Permiso.query.get_or_404(id)
+    if permiso.estado != 'pendiente':
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return jsonify({"status": "error", "message": "El permiso ya fue procesado"}), 400
+        flash("El permiso ya fue procesado", "warning")
+        return redirect(url_for('admin.permisos_pendientes'))
+
+    permiso.estado = 'rechazado'
+    db.session.commit()
+
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return jsonify({"status": "ok", "estado": "rechazado"})
+    flash("Permiso rechazado", "warning")
+    return redirect(url_for('admin.permisos_pendientes'))

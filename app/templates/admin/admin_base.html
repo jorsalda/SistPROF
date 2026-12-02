@@ -39,6 +39,19 @@
                 </a>
             </li>
 
+            <!-- ✅ Permisos Pendientes -->
+            <li class="menu-item">
+                <a href="{{ url_for('admin.permisos_pendientes') }}"
+                   class="menu-link d-flex justify-content-between align-items-center {% if request.endpoint == 'admin.permisos_pendientes' %}active{% endif %}">
+                    <div>
+                        <i class="bi bi-clipboard-check"></i> Permisos Pendientes
+                    </div>
+                    {% if permisos_pendientes_admin and permisos_pendientes_admin > 0 %}
+                        <span class="badge bg-danger rounded-pill badge-permisos-pendientes-admin">{{ permisos_pendientes_admin }}</span>
+                    {% endif %}
+                </a>
+            </li>
+
             <!-- ⚠️ Estadísticas: Desactivado temporalmente -->
             <li class="menu-item">
                 <a href="#" class="menu-link" onclick="return false;" title="Próximamente">
