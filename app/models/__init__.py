@@ -21,6 +21,7 @@ from .nivel_materia import NivelMateria
 from .grupo import Grupo
 from .grupo_materia import GrupoMateria
 from .plan_estudios import PlanEstudios
+from .plan_estudios_max_horas import PlanEstudiosMaxHoras
 from .periodo import Periodo
 from .periodo_academico import PeriodoAcademico
 
@@ -101,7 +102,7 @@ __all__ = [
     'Acudiente', 'EstudianteAcudiente',
     'Colegio', 'Sede', 'Jornada', 'JornadaBloque', 'Suscripcion',
     'Materia', 'NivelMateria', 'Grupo', 'GrupoMateria',
-    'PlanEstudios', 'Periodo', 'PeriodoAcademico',
+    'PlanEstudios', 'PlanEstudiosMaxHoras', 'Periodo', 'PeriodoAcademico',
     'ConfiguracionPeriodo',  # ✅ NUEVO
     'AreaGestion',
     'competencia_contribucion', 'Competencia',

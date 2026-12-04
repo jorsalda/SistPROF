@@ -56,21 +56,28 @@
                 </thead>
                 <tbody>
                     {% for grado in ['Pre-jardín', 'Jardín', 'Transición'] %}
-                    <tr>
-                        <td class="text-center fw-bold bg-light">{{ grado }}</td>
+                    <tr class="plan-row" data-grado-key="{{ grado_key(grado) }}">
+                        <td class="text-center fw-bold bg-light">
+                            <div>{{ grado }}</div>
+                            <input type="number" min="0" name="max_horas__{{ grado_key(grado) }}"
+                                   value="{{ max_horas_dict.get(grado_key(grado), '') if max_horas_dict is defined else '' }}"
+                                   class="form-control form-control-sm plan-max-horas text-center mx-auto mt-1"
+                                   style="width:72px" placeholder="Máx" title="Máximo de horas (aviso visual)">
+                        </td>
                         {% for materia in materias_preescolar %}
                         <td class="text-center p-1">
                             <input type="number" name="horas[]"
-                                   value="{{ plan_dict.get((grado, materia.id), 0) }}"
-                                   min="0" max="10" class="form-control form-control-sm text-center border-0 bg-transparent">
+                                   value="{{ plan_dict.get((grado_key(grado), materia.id), 0) }}"
+                                   min="0" max="10" class="form-control form-control-sm text-center border-0 bg-transparent plan-horas-input">
                             <input type="hidden" name="grado[]" value="{{ grado }}">
                             <input type="hidden" name="materia_id[]" value="{{ materia.id }}">
                         </td>
                         {% endfor %}
                         <td class="text-center fw-bold">
-                            <span class="badge rounded-pill bg-success">
-                                {{ plan_actual | selectattr('grado', 'equalto', grado) | map(attribute='horas_semanales') | sum }}
+                            <span class="badge rounded-pill bg-success plan-total-badge">
+                                {{ plan_totales.get(grado_key(grado), 0) }}
                             </span>
+                            <div class="small mt-1 plan-total-msg text-muted"></div>
                         </td>
                     </tr>
                     {% endfor %}
@@ -95,21 +102,28 @@
                 </thead>
                 <tbody>
                     {% for grado in ['1°', '2°', '3°', '4°', '5°'] %}
-                    <tr>
-                        <td class="text-center fw-bold bg-light">{{ grado }}</td>
+                    <tr class="plan-row" data-grado-key="{{ grado_key(grado) }}">
+                        <td class="text-center fw-bold bg-light">
+                            <div>{{ grado }}</div>
+                            <input type="number" min="0" name="max_horas__{{ grado_key(grado) }}"
+                                   value="{{ max_horas_dict.get(grado_key(grado), '') if max_horas_dict is defined else '' }}"
+                                   class="form-control form-control-sm plan-max-horas text-center mx-auto mt-1"
+                                   style="width:72px" placeholder="Máx" title="Máximo de horas (aviso visual)">
+                        </td>
                         {% for materia in materias_primaria %}
                         <td class="text-center p-1">
                             <input type="number" name="horas[]"
-                                   value="{{ plan_dict.get((grado, materia.id), 0) }}"
-                                   min="0" max="10" class="form-control form-control-sm text-center border-0 bg-transparent">
+                                   value="{{ plan_dict.get((grado_key(grado), materia.id), 0) }}"
+                                   min="0" max="10" class="form-control form-control-sm text-center border-0 bg-transparent plan-horas-input">
                             <input type="hidden" name="grado[]" value="{{ grado }}">
                             <input type="hidden" name="materia_id[]" value="{{ materia.id }}">
                         </td>
                         {% endfor %}
                         <td class="text-center fw-bold">
-                            <span class="badge rounded-pill bg-success">
-                                {{ plan_actual | selectattr('grado', 'equalto', grado) | map(attribute='horas_semanales') | sum }}
+                            <span class="badge rounded-pill bg-success plan-total-badge">
+                                {{ plan_totales.get(grado_key(grado), 0) }}
                             </span>
+                            <div class="small mt-1 plan-total-msg text-muted"></div>
                         </td>
                     </tr>
                     {% endfor %}
@@ -145,28 +159,35 @@
                     {% if grados_programas_especiales %}
                         <!-- CASO 1: Hay grupos creados -->
                         {% for grado in grados_programas_especiales %}
-                        <tr>
+                        <tr class="plan-row" data-grado-key="{{ grado_key(grado) }}">
                             <td class="text-center fw-bold bg-light">
-                                {{ grado }}
-                                <button type="submit" name="eliminar_grado" value="{{ grado }}"
-                                        class="btn btn-sm btn-link text-danger p-0 ms-2" title="Eliminar grado"
-                                        onclick="return confirm('¿Eliminar este grado y todas sus asignaciones?')">
-                                    <i class="bi bi-trash"></i>
-                                </button>
+                                <div>
+                                    {{ grado }}
+                                    <button type="submit" name="eliminar_grado" value="{{ grado }}"
+                                            class="btn btn-sm btn-link text-danger p-0 ms-2" title="Eliminar grado"
+                                            onclick="return confirm('¿Eliminar este grado y todas sus asignaciones?')">
+                                        <i class="bi bi-trash"></i>
+                                    </button>
+                                </div>
+                                <input type="number" min="0" name="max_horas__{{ grado_key(grado) }}"
+                                       value="{{ max_horas_dict.get(grado_key(grado), '') if max_horas_dict is defined else '' }}"
+                                       class="form-control form-control-sm plan-max-horas text-center mx-auto mt-1"
+                                       style="width:72px" placeholder="Máx" title="Máximo de horas (aviso visual)">
                             </td>
-                            {% for materia in materias_programas_especiales %}
+                            {% for materia in materias_por_nivel.get(grado, materias_programas_especiales) %}
                             <td class="text-center p-1">
                                 <input type="number" name="horas[]"
-                                       value="{{ plan_dict.get((grado, materia.id), 0) }}"
-                                       min="0" max="10" class="form-control form-control-sm text-center border-0 bg-transparent">
+                                       value="{{ plan_dict.get((grado_key(grado), materia.id), 0) }}"
+                                       min="0" max="10" class="form-control form-control-sm text-center border-0 bg-transparent plan-horas-input">
                                 <input type="hidden" name="grado[]" value="{{ grado }}">
                                 <input type="hidden" name="materia_id[]" value="{{ materia.id }}">
                             </td>
                             {% endfor %}
                             <td class="text-center fw-bold">
-                                <span class="badge rounded-pill bg-success">
-                                    {{ plan_actual | selectattr('grado', 'equalto', grado) | map(attribute='horas_semanales') | sum }}
+                                <span class="badge rounded-pill bg-success plan-total-badge">
+                                    {{ plan_totales.get(grado_key(grado), 0) }}
                                 </span>
+                                <div class="small mt-1 plan-total-msg text-muted"></div>
                             </td>
                         </tr>
                         {% endfor %}
@@ -207,21 +228,28 @@
                 </thead>
                 <tbody>
                     {% for grado in ['6°', '7°', '8°', '9°'] %}
-                    <tr>
-                        <td class="text-center fw-bold bg-light">{{ grado }}</td>
+                    <tr class="plan-row" data-grado-key="{{ grado_key(grado) }}">
+                        <td class="text-center fw-bold bg-light">
+                            <div>{{ grado }}</div>
+                            <input type="number" min="0" name="max_horas__{{ grado_key(grado) }}"
+                                   value="{{ max_horas_dict.get(grado_key(grado), '') if max_horas_dict is defined else '' }}"
+                                   class="form-control form-control-sm plan-max-horas text-center mx-auto mt-1"
+                                   style="width:72px" placeholder="Máx" title="Máximo de horas (aviso visual)">
+                        </td>
                         {% for materia in materias_bachillerato %}
                         <td class="text-center p-1">
                             <input type="number" name="horas[]"
-                                   value="{{ plan_dict.get((grado, materia.id), 0) }}"
-                                   min="0" max="10" class="form-control form-control-sm text-center border-0 bg-transparent">
+                                   value="{{ plan_dict.get((grado_key(grado), materia.id), 0) }}"
+                                   min="0" max="10" class="form-control form-control-sm text-center border-0 bg-transparent plan-horas-input">
                             <input type="hidden" name="grado[]" value="{{ grado }}">
                             <input type="hidden" name="materia_id[]" value="{{ materia.id }}">
                         </td>
                         {% endfor %}
                         <td class="text-center fw-bold">
-                            <span class="badge rounded-pill bg-success">
-                                {{ plan_actual | selectattr('grado', 'equalto', grado) | map(attribute='horas_semanales') | sum }}
+                            <span class="badge rounded-pill bg-success plan-total-badge">
+                                {{ plan_totales.get(grado_key(grado), 0) }}
                             </span>
+                            <div class="small mt-1 plan-total-msg text-muted"></div>
                         </td>
                     </tr>
                     {% endfor %}
@@ -246,24 +274,93 @@
                 </thead>
                 <tbody>
                     {% for grado in ['10°', '11°'] %}
-                    <tr>
-                        <td class="text-center fw-bold bg-light">{{ grado }}</td>
+                    <tr class="plan-row" data-grado-key="{{ grado_key(grado) }}">
+                        <td class="text-center fw-bold bg-light">
+                            <div>{{ grado }}</div>
+                            <input type="number" min="0" name="max_horas__{{ grado_key(grado) }}"
+                                   value="{{ max_horas_dict.get(grado_key(grado), '') if max_horas_dict is defined else '' }}"
+                                   class="form-control form-control-sm plan-max-horas text-center mx-auto mt-1"
+                                   style="width:72px" placeholder="Máx" title="Máximo de horas (aviso visual)">
+                        </td>
                         {% for materia in materias_media %}
                         <td class="text-center p-1">
                             <input type="number" name="horas[]"
-                                   value="{{ plan_dict.get((grado, materia.id), 0) }}"
-                                   min="0" max="10" class="form-control form-control-sm text-center border-0 bg-transparent">
+                                   value="{{ plan_dict.get((grado_key(grado), materia.id), 0) }}"
+                                   min="0" max="10" class="form-control form-control-sm text-center border-0 bg-transparent plan-horas-input">
                             <input type="hidden" name="grado[]" value="{{ grado }}">
                             <input type="hidden" name="materia_id[]" value="{{ materia.id }}">
                         </td>
                         {% endfor %}
                         <td class="text-center fw-bold">
-                            <span class="badge rounded-pill bg-success">
-                                {{ plan_actual | selectattr('grado', 'equalto', grado) | map(attribute='horas_semanales') | sum }}
+                            <span class="badge rounded-pill bg-success plan-total-badge">
+                                {{ plan_totales.get(grado_key(grado), 0) }}
                             </span>
+                            <div class="small mt-1 plan-total-msg text-muted"></div>
                         </td>
                     </tr>
                     {% endfor %}
+                </tbody>
+
+                <!-- ========================================= -->
+                <!-- SECCIÓN: OTRAS MODALIDADES                -->
+                <!-- ========================================= -->
+                <thead class="table-secondary">
+                    <tr>
+                        <td colspan="{{ (materias_por_nivel[grados_otras_modalidades[0]]|length if grados_otras_modalidades else materias_modalidades|length) + 2 }}" class="text-center fw-bold py-2">
+                            <i class="bi bi-grid-fill text-secondary"></i> OTRAS MODALIDADES
+                        </td>
+                    </tr>
+                    <tr>
+                        <th class="text-center bg-white" style="width: 150px;">Grado</th>
+                        {% set materias_om_header = materias_por_nivel[grados_otras_modalidades[0]] if grados_otras_modalidades else materias_modalidades %}
+                        {% for materia in materias_om_header %}
+                        <th class="text-center bg-white" style="min-width: 120px;">{{ materia.nombre }}</th>
+                        {% endfor %}
+                        <th class="text-center bg-white" style="width: 80px;">Total</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% if grados_otras_modalidades %}
+                        {% for grado in grados_otras_modalidades %}
+                        <tr class="plan-row" data-grado-key="{{ grado_key(grado) }}">
+                            <td class="text-center fw-bold bg-light">
+                                <div>
+                                    {{ grado }}
+                                    <button type="submit" name="eliminar_grado" value="{{ grado }}"
+                                            class="btn btn-sm btn-link text-danger p-0 ms-2" title="Eliminar grado"
+                                            onclick="return confirm('¿Eliminar este grado y todas sus asignaciones?')">
+                                        <i class="bi bi-trash"></i>
+                                    </button>
+                                </div>
+                                <input type="number" min="0" name="max_horas__{{ grado_key(grado) }}"
+                                       value="{{ max_horas_dict.get(grado_key(grado), '') if max_horas_dict is defined else '' }}"
+                                       class="form-control form-control-sm plan-max-horas text-center mx-auto mt-1"
+                                       style="width:72px" placeholder="Máx" title="Máximo de horas (aviso visual)">
+                            </td>
+                            {% for materia in materias_por_nivel.get(grado, materias_modalidades) %}
+                            <td class="text-center p-1">
+                                <input type="number" name="horas[]"
+                                       value="{{ plan_dict.get((grado_key(grado), materia.id), 0) }}"
+                                       min="0" max="10" class="form-control form-control-sm text-center border-0 bg-transparent plan-horas-input">
+                                <input type="hidden" name="grado[]" value="{{ grado }}">
+                                <input type="hidden" name="materia_id[]" value="{{ materia.id }}">
+                            </td>
+                            {% endfor %}
+                            <td class="text-center fw-bold">
+                                <span class="badge rounded-pill bg-success plan-total-badge">
+                                    {{ plan_totales.get(grado_key(grado), 0) }}
+                                </span>
+                                <div class="small mt-1 plan-total-msg text-muted"></div>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    {% else %}
+                        <tr>
+                            <td colspan="{{ (materias_modalidades|length) + 2 }}" class="text-center py-4 bg-light text-muted">
+                                No hay grados en otras modalidades.
+                            </td>
+                        </tr>
+                    {% endif %}
                 </tbody>
 
             </table>
@@ -300,5 +397,66 @@
         font-size: 0.8rem;
         padding: 0.4em 0.8em;
     }
+    .plan-total-msg { min-height: 1.2em; font-size: 0.72rem; line-height: 1.1; }
+    .plan-row.plan-over .plan-total-badge { background-color: #dc3545 !important; }
+    .plan-row.plan-warn .plan-total-badge { background-color: #fd7e14 !important; }
 </style>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const form = document.getElementById('formPlanEstudios');
+    if (!form) return;
+
+    function recalcPlanRow(row) {
+        const inputs = row.querySelectorAll('input[name="horas[]"]');
+        let total = 0;
+        inputs.forEach(inp => {
+            const v = parseInt(inp.value, 10);
+            total += isNaN(v) ? 0 : v;
+        });
+
+        const badge = row.querySelector('.plan-total-badge');
+        const msg = row.querySelector('.plan-total-msg');
+        const maxInp = row.querySelector('.plan-max-horas');
+        const maxRaw = maxInp ? maxInp.value : '';
+        const maxVal = maxRaw === '' ? NaN : parseInt(maxRaw, 10);
+
+        if (badge) badge.textContent = String(total);
+        row.classList.remove('plan-over', 'plan-warn');
+        if (msg) { msg.textContent = ''; msg.className = 'small mt-1 plan-total-msg text-muted'; }
+
+        if (!isNaN(maxVal) && maxVal >= 0 && maxRaw !== '') {
+            if (total > maxVal) {
+                row.classList.add('plan-over');
+                if (msg) { msg.textContent = `Supera máx (${maxVal})`; msg.className = 'small mt-1 plan-total-msg text-danger fw-semibold'; }
+            } else if (total === maxVal) {
+                row.classList.add('plan-warn');
+                if (msg) { msg.textContent = `Máx alcanzado (${maxVal})`; msg.className = 'small mt-1 plan-total-msg text-warning fw-semibold'; }
+            }
+        }
+    }
+
+    function recalcAll() {
+        form.querySelectorAll('.plan-row').forEach(recalcPlanRow);
+    }
+
+    form.addEventListener('input', function (e) {
+        if (e.target.matches('input[name="horas[]"], .plan-max-horas')) {
+            const row = e.target.closest('.plan-row');
+            if (row) recalcPlanRow(row);
+        }
+    });
+    form.addEventListener('change', function (e) {
+        if (e.target.matches('input[name="horas[]"], .plan-max-horas')) {
+            const row = e.target.closest('.plan-row');
+            if (row) recalcPlanRow(row);
+        }
+    });
+    form.addEventListener('reset', function () {
+        setTimeout(recalcAll, 0);
+    });
+
+    recalcAll();
+});
+</script>
 {% endblock %}

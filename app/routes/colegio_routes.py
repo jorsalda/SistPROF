@@ -1,6 +1,7 @@
 from flask import Blueprint, render_template, redirect, url_for, request, flash, abort, session, jsonify, send_file
 from flask_login import login_required, current_user
 from datetime import datetime, timedelta
+import re
 from werkzeug.security import generate_password_hash
 from sqlalchemy import func
 from sqlalchemy.orm import joinedload
@@ -35,6 +36,7 @@ from app.models.notification_log import NotificationLog
 from app.models.citacion_acudiente import CitacionAcudiente
 from app.models.acudiente import Acudiente
 from app.models.plan_estudios import PlanEstudios
+from app.models.plan_estudios_max_horas import PlanEstudiosMaxHoras
 from app.models.nivel_materia import NivelMateria
 from app.models.jornada_bloque import JornadaBloque
 from app.services.colegio_usuarios_service import (
@@ -43,6 +45,18 @@ from app.services.colegio_usuarios_service import (
     listar_usuarios_operativos,
     ROLES_PERMITIDOS,
 )
+from app.services.horario_validacion_service import (
+    LIMITE_HORAS_DOCENTE_SEMANAL,
+    buscar_cruce_docente,
+    clase_activa_grupo_celda,
+    cargas_docentes_colegio,
+    contraste_horario_vs_carga,
+    contar_bloques_docente_activos,
+    docentes_completos_ids,
+    resumen_horas_gm,
+    validar_grupo_materia_para_celda,
+)
+from app.services.horario_auto_service import auto_completar_horarios_grupos, redistribuir_horario_grupo
 from app.utils.permisos_catalogo import CATALOGO, catalogo_por_grupo
 from app.models.permiso_usuario import PermisoUsuario
 from app.models.alerta import Alerta  # ✅ AGREGAR ESTA LÍNEA
@@ -1766,7 +1780,7 @@ def horario_grupo(grupo_id):
     jornada = grupo.jornada
 
     bloques_clase = JornadaBloque.query.filter_by(jornada_id=jornada.id, tipo='clase', activo=True).order_by(
-        JornadaBloque.orden).all()
+        JornadaBloque.orden, JornadaBloque.hora_inicio).all()
     bloques_hora = [{'inicio': b.hora_inicio.strftime('%H:%M'), 'fin': b.hora_fin.strftime('%H:%M'), 'nombre': b.nombre}
                     for b in bloques_clase]
 
@@ -1785,96 +1799,132 @@ def horario_grupo(grupo_id):
         flash("⚠️ Jornada sin bloques. Usando horarios por defecto.", 'warning')
 
     grupo_materias = GrupoMateria.query.filter_by(grupo_id=grupo.id, activo=True).all()
-    clases_existentes = Clase.query.filter_by(colegio_id=current_user.colegio_id, activo=True).join(GrupoMateria,
-                                                                                                    Clase.grupo_materia_id == GrupoMateria.id).filter(
-        GrupoMateria.grupo_id == grupo.id).all()
+    clases_existentes = db.session.query(Clase).join(
+        GrupoMateria, Clase.grupo_materia_id == GrupoMateria.id
+    ).filter(
+        Clase.colegio_id == current_user.colegio_id,
+        Clase.activo == True,
+        GrupoMateria.grupo_id == grupo.id
+    ).all()
 
     horarios_dict = {}
+    celdas_duplicadas = 0
     for clase in clases_existentes:
         clave = f"{clase.dia.value}_{clase.hora_inicio.strftime('%H:%M')}"
-        horarios_dict[clave] = clase
+        existente = horarios_dict.get(clave)
+        if existente:
+            celdas_duplicadas += 1
+        if not existente or clase.id > existente.id:
+            horarios_dict[clave] = clase
+    if celdas_duplicadas:
+        flash(f"⚠️ Se detectaron {celdas_duplicadas} clases duplicadas activas en la misma celda del grupo. Se muestra la más reciente; se recomienda revisión.", 'warning')
 
     dias = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes']
 
     if request.method == 'POST':
         datos_formulario = []
+        celdas_vacias = []
         for dia in dias:
             for bloque in bloques_hora:
                 hora = bloque['inicio']
                 clave = f"{dia.lower()}_{hora}"
                 grupo_materia_id = request.form.get(clave)
+                hora_inicio_time = datetime.strptime(hora, '%H:%M').time()
+                dia_enum = DiaSemana(dia.lower())
+                clase_previa = clase_activa_grupo_celda(grupo.id, dia_enum, hora_inicio_time, colegio_id=current_user.colegio_id)
 
                 if grupo_materia_id and grupo_materia_id != '':
                     gm = GrupoMateria.query.get(int(grupo_materia_id))
-                    if gm and gm.docente_id:
-                        datos_formulario.append({
-                            'dia': dia,
-                            'hora': hora,
-                            'hora_fin': bloque['fin'],
-                            'gm': gm
-                        })
+                    gm_valida, gm_error = validar_grupo_materia_para_celda(gm, grupo.id)
+                    if not gm_valida:
+                        flash(f"⚠️ {gm_error} ({dia.capitalize()} {hora}).", 'danger')
+                        return redirect(url_for('colegio.horario_grupo', grupo_id=grupo.id))
 
+                    datos_formulario.append({
+                        'dia': dia.lower(),
+                        'hora': hora,
+                        'hora_inicio_time': hora_inicio_time,
+                        'hora_fin': bloque['fin'],
+                        'gm': gm,
+                        'clase_previa': clase_previa
+                    })
+                elif clase_previa:
+                    celdas_vacias.append({
+                        'dia': dia.lower(),
+                        'hora': hora,
+                        'clase_previa': clase_previa
+                    })
+
+        # Validación 22h por docente con delta efectivo del guardado actual (sin doble conteo de celda propia).
+        carga_docentes = {}
         for item in datos_formulario:
             gm = item['gm']
             docente = gm.docente
-            dia_actual = item['dia'].lower()
-            hora_actual = item['hora']
+            clase_previa = item['clase_previa']
+            if docente.id not in carga_docentes:
+                carga_docentes[docente.id] = {
+                    'docente': docente,
+                    'horas': contar_bloques_docente_activos(docente.id, colegio_id=current_user.colegio_id)
+                }
 
-            horas_asignadas = db.session.query(Clase).join(GrupoMateria,
-                                                           Clase.grupo_materia_id == GrupoMateria.id).filter(
-                GrupoMateria.docente_id == docente.id, Clase.activo == True).count()
+            cuenta_previa = bool(clase_previa and clase_previa.docente_id == docente.id)
+            if not cuenta_previa:
+                carga_docentes[docente.id]['horas'] += 1
 
-            existe_previa = Clase.query.filter_by(
-                colegio_id=current_user.colegio_id,
-                dia=DiaSemana(dia_actual),
-                hora_inicio=datetime.strptime(hora_actual, '%H:%M').time()
-            ).first()
-
-            if not existe_previa:
-                horas_asignadas += 1
-
-            if horas_asignadas > 22:
-                flash(f"⚠️ El docente '{docente.nombre}' excede 22h semanales. No se guardó nada.", 'danger')
+            if carga_docentes[docente.id]['horas'] > LIMITE_HORAS_DOCENTE_SEMANAL:
+                flash(f"⚠️ El docente '{docente.nombre}' excede {LIMITE_HORAS_DOCENTE_SEMANAL}h semanales. No se guardó nada.", 'danger')
                 return redirect(url_for('colegio.horario_grupo', grupo_id=grupo.id))
 
-            cruce = db.session.query(Clase).join(GrupoMateria, Clase.grupo_materia_id == GrupoMateria.id).filter(
-                Clase.colegio_id == current_user.colegio_id,
-                Clase.dia == DiaSemana(dia_actual),
-                Clase.hora_inicio == datetime.strptime(hora_actual, '%H:%M').time(),
-                Clase.activo == True,
-                GrupoMateria.docente_id == docente.id,
-                GrupoMateria.grupo_id != grupo.id,
-                Clase.id != (existe_previa.id if existe_previa else -1)
-            ).first()
+        # Validación de cruces externos por docente usando identidad canónica de celda propia.
+        for item in datos_formulario:
+            gm = item['gm']
+            docente = gm.docente
+            dia_actual = item['dia']
+            hora_actual = item['hora']
+            hora_inicio_time = item['hora_inicio_time']
+            clase_previa = item['clase_previa']
+
+            cruce = buscar_cruce_docente(
+                colegio_id=current_user.colegio_id,
+                docente_id=docente.id,
+                dia=dia_actual,
+                hora_inicio=hora_inicio_time,
+                grupo_id_actual=grupo.id,
+                excluir_clase_id=clase_previa.id if clase_previa else None,
+                hora_fin=datetime.strptime(item['hora_fin'], '%H:%M').time(),
+            )
 
             if cruce:
+                g_cruce = cruce.grupo_materia.grupo if cruce.grupo_materia and cruce.grupo_materia.grupo else None
+                donde = f"{g_cruce.grado}{g_cruce.nombre}" if g_cruce else "otro grupo"
                 flash(
-                    f"❌ Cruce bloqueado: El docente '{docente.nombre}' ya tiene clase en el grupo {cruce.grupo_materia.grupo.grado}{cruce.grupo_materia.grupo.nombre} a las {hora_actual}. No se guardó nada.",
+                    f"❌ Cruce bloqueado: el docente '{docente.nombre}' ya tiene horario ocupado en {donde} ({dia_actual} {hora_actual}). No se guardó nada.",
                     'danger')
                 return redirect(url_for('colegio.horario_grupo', grupo_id=grupo.id))
 
         try:
+            for item in celdas_vacias:
+                clase_previa = item['clase_previa']
+                clase_previa.activo = False
+
             for item in datos_formulario:
                 gm = item['gm']
-                dia_actual = item['dia'].lower()
-                hora_actual = item['hora']
-
-                clase = Clase.query.filter_by(
-                    colegio_id=current_user.colegio_id,
-                    dia=DiaSemana(dia_actual),
-                    hora_inicio=datetime.strptime(hora_actual, '%H:%M').time()
-                ).first()
+                dia_actual = item['dia']
+                hora_inicio_time = item['hora_inicio_time']
+                clase = item['clase_previa']
 
                 if clase:
                     clase.grupo_materia_id = gm.id
                     clase.docente_id = gm.docente_id
+                    clase.hora_fin = datetime.strptime(item['hora_fin'], '%H:%M').time()
+                    clase.activo = True
                 else:
                     db.session.add(Clase(
                         colegio_id=current_user.colegio_id,
                         grupo_materia_id=gm.id,
                         docente_id=gm.docente_id,
                         dia=DiaSemana(dia_actual),
-                        hora_inicio=datetime.strptime(hora_actual, '%H:%M').time(),
+                        hora_inicio=hora_inicio_time,
                         hora_fin=datetime.strptime(item['hora_fin'], '%H:%M').time(),
                         activo=True
                     ))
@@ -1889,7 +1939,8 @@ def horario_grupo(grupo_id):
 
     clases_ocupadas = db.session.query(Clase).join(GrupoMateria, Clase.grupo_materia_id == GrupoMateria.id).filter(
         Clase.colegio_id == current_user.colegio_id,
-        Clase.activo == True
+        Clase.activo == True,
+        GrupoMateria.grupo_id != grupo.id
     ).all()
 
     docentes_ocupados_global = {}
@@ -1900,13 +1951,18 @@ def horario_grupo(grupo_id):
         if c.grupo_materia.docente_id not in docentes_ocupados_global[clave_ocupada]:
             docentes_ocupados_global[clave_ocupada].append(c.grupo_materia.docente_id)
 
+    contraste = contraste_horario_vs_carga(grupo, current_user.colegio_id)
+
     return render_template('colegio/horario_grupo.html',
                            grupo=grupo,
                            grupo_materias=grupo_materias,
                            docentes_ocupados_global=docentes_ocupados_global,
                            horarios_dict=horarios_dict,
                            dias=dias,
-                           bloques_hora=bloques_hora)
+                           bloques_hora=bloques_hora,
+                           contraste=contraste,
+                           cargas_docentes=contraste.get('cargas_docentes', {}),
+                           limite_horas_docente=LIMITE_HORAS_DOCENTE_SEMANAL)
 
 
 @colegio_bp.route('/jornadas/<int:jornada_id>/configurar-bloques', methods=['GET', 'POST'])
@@ -1940,45 +1996,100 @@ def configurar_bloques_jornada(jornada_id):
     return render_template('colegio/configurar_bloques.html', jornada=jornada, bloques=bloques)
 
 
+def _grado_key(valor):
+    """Normaliza grados para comparaciones (11°, 11º, 11 -> misma clave)."""
+    return str(valor or '').replace('°', '').replace('º', '').strip().lower()
+
+
 # ==========================================================
 # PLAN DE ESTUDIOS Y MATERIAS
 # ==========================================================
+def _cargar_max_horas_plan(colegio_id):
+    """Retorna {grado_key: max_horas_int|None} para el colegio."""
+    filas = PlanEstudiosMaxHoras.query.filter_by(colegio_id=colegio_id).all()
+    return {(_grado_key(f.grado_key) or f.grado_key): f.max_horas for f in filas}
+
+
+def _guardar_max_horas_plan_desde_form(colegio_id, form, skip_keys=None):
+    """Upsert/limpia max_horas por grado desde campos max_horas__<grado_key>.
+    No hace commit; respeta la transacción del caller.
+    """
+    skip = {_grado_key(k) for k in (skip_keys or set()) if _grado_key(k)}
+    existentes = {(_grado_key(f.grado_key) or f.grado_key): f
+                  for f in PlanEstudiosMaxHoras.query.filter_by(colegio_id=colegio_id).all()}
+    vistos = set()
+    for key, raw in form.items():
+        if not key.startswith('max_horas__'):
+            continue
+        gk = _grado_key(key[len('max_horas__'):])
+        if not gk or gk in vistos or gk in skip:
+            continue
+        vistos.add(gk)
+        raw = (raw or '').strip()
+        valor = None
+        if raw != '':
+            try:
+                valor = int(raw)
+            except (TypeError, ValueError):
+                valor = None
+            if valor is not None and valor < 0:
+                valor = None
+        actual = existentes.get(gk)
+        if valor is None:
+            if actual is not None:
+                db.session.delete(actual)
+            continue
+        if actual is None:
+            db.session.add(PlanEstudiosMaxHoras(colegio_id=colegio_id, grado_key=gk, max_horas=valor))
+        else:
+            actual.max_horas = valor
+            if not actual.grado_key:
+                actual.grado_key = gk
+
+
 @colegio_bp.route('/plan-estudios', methods=['GET', 'POST'])
 @login_required
 def plan_estudios():
     # --- CONFIGURACIÓN BÁSICA ---
     grados_estandar = ['Pre-jardín', 'Jardín', 'Transición', '1°', '2°', '3°', '4°', '5°',
                        '6°', '7°', '8°', '9°', '10°', '11°']
+    grados_estandar_keys = {_grado_key(g) for g in grados_estandar}
 
     palabras_especiales = ['aceleración', 'brújula', 'refuerzo', 'integración', 'especial']
 
     # 1. Obtener grados personalizados activos
     grados_personalizados_raw = db.session.query(PlanEstudios.grado).filter(
         PlanEstudios.colegio_id == current_user.colegio_id,
-        ~PlanEstudios.grado.in_(grados_estandar),
         PlanEstudios.activo == True
     ).distinct().order_by(PlanEstudios.grado).all()
 
-    grados_personalizados = [g[0] for g in grados_personalizados_raw]
+    grados_personalizados = []
+    vistos = set()
+    for (gval,) in grados_personalizados_raw:
+        gk = _grado_key(gval)
+        if gk in grados_estandar_keys or gk in vistos:
+            continue
+        vistos.add(gk)
+        grados_personalizados.append(gval)
 
     # Clasificar grados personalizados
-    grados_programas_especiales = [g for g in grados_personalizados if any(p in g.lower() for p in palabras_especiales)]
+    grados_programas_especiales = [g for g in grados_personalizados if any(p in str(g).lower() for p in palabras_especiales)]
     grados_otras_modalidades = [g for g in grados_personalizados if g not in grados_programas_especiales]
 
     # 2. Obtener Plan Actual (Horas asignadas)
     plan_actual = PlanEstudios.query.filter_by(colegio_id=current_user.colegio_id, activo=True).all()
-    plan_dict = {(p.grado, p.materia_id): p.horas_semanales for p in plan_actual}
+    plan_dict = {(_grado_key(p.grado), p.materia_id): p.horas_semanales for p in plan_actual}
 
-    # Materias por grado (solo para los que tienen horas > 0)
-    materias_por_nivel = {}
+    # Materias por grado (plan con horas > 0, por clave normalizada)
+    materias_ids_por_grado = {}
     for p in plan_actual:
-        if p.grado not in materias_por_nivel:
-            materias_por_nivel[p.grado] = []
-        materias_por_nivel[p.grado].append(p.materia_id)
+        if int(p.horas_semanales or 0) <= 0:
+            continue
+        gk = _grado_key(p.grado)
+        materias_ids_por_grado.setdefault(gk, set()).add(p.materia_id)
 
-    # Convertir IDs a objetos Materia
-    for grado, ids in materias_por_nivel.items():
-        materias_por_nivel[grado] = Materia.query.filter(Materia.id.in_(ids)).order_by(Materia.nombre).all()
+    todas_materias = Materia.query.order_by(Materia.nombre).all()
+    materias_by_id = {m.id: m for m in todas_materias}
 
     # 3. Fallback: Asignar materias configuradas a grados vacíos (Ej: Aceleración I sin horas)
     def get_materias_config(nivel_nombre):
@@ -1988,24 +2099,27 @@ def plan_estudios():
 
     materias_pe = get_materias_config('Programas Especiales')
     materias_mod = get_materias_config('Modalidades')
-    todas_materias = Materia.query.order_by(Materia.nombre).all()
 
-    for grado in grados_personalizados:
-        if grado not in materias_por_nivel or not materias_por_nivel[grado]:
-            if any(p in grado.lower() for p in palabras_especiales):
-                materias_por_nivel[grado] = materias_pe if materias_pe else todas_materias
-            else:
-                materias_por_nivel[grado] = materias_mod if materias_mod else todas_materias
+    def materias_para_grado(grado_label, fallback):
+        gk = _grado_key(grado_label)
+        ids = list(materias_ids_por_grado.get(gk, set()))
+        if ids:
+            return Materia.query.filter(Materia.id.in_(ids)).order_by(Materia.nombre).all()
+        return fallback if fallback else todas_materias
 
     # --- LÓGICA POST (Guardar/Agregar/Eliminar) ---
     if request.method == 'POST':
         nuevo_grado = request.form.get('nuevo_grado', '').strip()
         if nuevo_grado:
-            if not PlanEstudios.query.filter_by(colegio_id=current_user.colegio_id, grado=nuevo_grado).first():
+            nuevo_key = _grado_key(nuevo_grado)
+            existente = next((p for p in PlanEstudios.query.filter_by(colegio_id=current_user.colegio_id).all()
+                              if _grado_key(p.grado) == nuevo_key), None)
+            if not existente:
                 primera_materia = Materia.query.first()
                 if primera_materia:
                     db.session.add(PlanEstudios(colegio_id=current_user.colegio_id, grado=nuevo_grado,
                                                 materia_id=primera_materia.id, horas_semanales=0, activo=True))
+                    _guardar_max_horas_plan_desde_form(current_user.colegio_id, request.form)
                     db.session.commit()
                     flash(f'Grado "{nuevo_grado}" agregado.', 'success')
                 else:
@@ -2015,8 +2129,16 @@ def plan_estudios():
             return redirect(url_for('colegio.plan_estudios'))
 
         eliminar_grado = request.form.get('eliminar_grado', '').strip()
-        if eliminar_grado and eliminar_grado not in grados_estandar:
-            PlanEstudios.query.filter_by(colegio_id=current_user.colegio_id, grado=eliminar_grado).delete()
+        if eliminar_grado and _grado_key(eliminar_grado) not in grados_estandar_keys:
+            planes_grado = [p for p in PlanEstudios.query.filter_by(colegio_id=current_user.colegio_id).all()
+                            if _grado_key(p.grado) == _grado_key(eliminar_grado)]
+            for p in planes_grado:
+                db.session.delete(p)
+            max_row = next((f for f in PlanEstudiosMaxHoras.query.filter_by(colegio_id=current_user.colegio_id).all()
+                            if _grado_key(f.grado_key) == _grado_key(eliminar_grado)), None)
+            if max_row:
+                db.session.delete(max_row)
+            _guardar_max_horas_plan_desde_form(current_user.colegio_id, request.form, skip_keys={eliminar_grado})
             db.session.commit()
             flash(f'Grado "{eliminar_grado}" eliminado.', 'success')
             return redirect(url_for('colegio.plan_estudios'))
@@ -2025,21 +2147,36 @@ def plan_estudios():
             g_form = request.form.getlist('grado[]')
             m_form = request.form.getlist('materia_id[]')
             h_form = request.form.getlist('horas[]')
+            planes_colegio = PlanEstudios.query.filter_by(colegio_id=current_user.colegio_id).all()
 
             for i in range(len(g_form)):
-                g, mid, h = g_form[i], m_form[i], int(h_form[i]) if h_form[i] else 0
-                plan = PlanEstudios.query.filter_by(colegio_id=current_user.colegio_id, grado=g, materia_id=mid).first()
+                g = g_form[i]
+                mid_raw = m_form[i] if i < len(m_form) else ''
+                try:
+                    mid = int(mid_raw)
+                except (TypeError, ValueError):
+                    continue
+                h = int(h_form[i]) if i < len(h_form) and str(h_form[i]).strip() != '' else 0
+                gk = _grado_key(g)
+                plan = next((p for p in planes_colegio if _grado_key(p.grado) == gk and p.materia_id == mid), None)
 
                 if h > 0:
                     if plan:
                         plan.horas_semanales = h
+                        plan.activo = True
+                        if not plan.grado:
+                            plan.grado = g
                     else:
-                        db.session.add(
-                            PlanEstudios(colegio_id=current_user.colegio_id, grado=g, materia_id=mid, horas_semanales=h,
-                                         activo=True))
+                        plan = PlanEstudios(colegio_id=current_user.colegio_id, grado=g, materia_id=mid,
+                                            horas_semanales=h, activo=True)
+                        db.session.add(plan)
+                        planes_colegio.append(plan)
                 else:
-                    if plan: db.session.delete(plan)
+                    if plan:
+                        db.session.delete(plan)
+                        planes_colegio.remove(plan)
 
+            _guardar_max_horas_plan_desde_form(current_user.colegio_id, request.form)
             db.session.commit()
             flash('Plan de estudios actualizado.', 'success')
             return redirect(url_for('colegio.plan_estudios'))
@@ -2048,11 +2185,46 @@ def plan_estudios():
             flash(f'Error: {str(e)}', 'danger')
 
     # --- PREPARAR DATOS PARA TEMPLATE ---
-    # Función auxiliar para obtener materias de niveles estándar
     def get_std_materias(nivel):
         ids = [x[0] for x in
                db.session.query(NivelMateria.materia_id).filter_by(nivel_educativo=nivel, activo=True).all()]
-        return Materia.query.filter(Materia.id.in_(ids)).order_by(Materia.nombre).all() if ids else todas_materias
+        mats = Materia.query.filter(Materia.id.in_(ids)).order_by(Materia.nombre).all() if ids else todas_materias
+        return mats
+
+    materias_preescolar = get_std_materias('Preescolar')
+    materias_primaria = get_std_materias('Primaria')
+    materias_bachillerato = get_std_materias('Bachillerato')
+    materias_media = get_std_materias('Media')
+
+    materias_por_nivel = {}
+    # PE: misma lista de columnas para header y filas (evita desalineación TOTAL)
+    pe_ids = {m.id for m in materias_pe}
+    for g in grados_programas_especiales:
+        gk = _grado_key(g)
+        pe_ids.update(materias_ids_por_grado.get(gk, set()))
+    materias_pe_header = Materia.query.filter(Materia.id.in_(list(pe_ids))).order_by(Materia.nombre).all() if pe_ids else (materias_pe if materias_pe else todas_materias)
+    for g in grados_programas_especiales:
+        materias_por_nivel[g] = materias_pe_header
+    for g in grados_otras_modalidades:
+        materias_por_nivel[g] = materias_para_grado(g, materias_mod)
+
+    def total_visible(grado_label, materias_lista):
+        gk = _grado_key(grado_label)
+        return sum(int(plan_dict.get((gk, m.id), 0) or 0) for m in materias_lista)
+
+    plan_totales = {}
+    for g in ['Pre-jardín', 'Jardín', 'Transición']:
+        plan_totales[_grado_key(g)] = total_visible(g, materias_preescolar)
+    for g in ['1°', '2°', '3°', '4°', '5°']:
+        plan_totales[_grado_key(g)] = total_visible(g, materias_primaria)
+    for g in ['6°', '7°', '8°', '9°']:
+        plan_totales[_grado_key(g)] = total_visible(g, materias_bachillerato)
+    for g in ['10°', '11°']:
+        plan_totales[_grado_key(g)] = total_visible(g, materias_media)
+    for g in grados_programas_especiales:
+        plan_totales[_grado_key(g)] = total_visible(g, materias_pe_header)
+    for g in grados_otras_modalidades:
+        plan_totales[_grado_key(g)] = total_visible(g, materias_por_nivel.get(g, materias_mod))
 
     contexto = dict(
         materias=todas_materias,
@@ -2061,12 +2233,15 @@ def plan_estudios():
         grados_programas_especiales=grados_programas_especiales,
         grados_otras_modalidades=grados_otras_modalidades,
         plan_dict=plan_dict,
-        materias_preescolar=get_std_materias('Preescolar'),
-        materias_primaria=get_std_materias('Primaria'),
-        materias_bachillerato=get_std_materias('Bachillerato'),
-        materias_media=get_std_materias('Media'),
-        materias_programas_especiales=materias_pe,  # CRÍTICO: Pasar esto al template
+        plan_totales=plan_totales,
+        grado_key=_grado_key,
+        materias_preescolar=materias_preescolar,
+        materias_primaria=materias_primaria,
+        materias_bachillerato=materias_bachillerato,
+        materias_media=materias_media,
+        materias_programas_especiales=materias_pe_header,
         materias_modalidades=materias_mod,
+        max_horas_dict=_cargar_max_horas_plan(current_user.colegio_id),
     )
 
     if current_user.rol == 'coordinador':
@@ -2213,6 +2388,24 @@ def configurar_materias_nivel():
 # GESTIÓN DE CARGA ACADÉMICA (REFACTORIZADO Y DEFINITIVO)
 # ==========================================================
 
+
+def _detectar_nivel_carga(grado_raw):
+    grado_limpio = _grado_key(grado_raw)
+    if any(kw in grado_limpio for kw in ['aceleración', 'aceleracion', 'brújula', 'brujula', 'refuerzo', 'integración', 'integracion', 'especial']):
+        return 'PROGRAMAS ESPECIALES'
+    if any(kw in grado_limpio for kw in ['jardín', 'jardin', 'transición', 'transicion', 'preescolar', 'kinder', 'párvulo', 'parvulo', 'pre-jardin', 'prejardin']):
+        return 'PREESCOLAR'
+    match = re.match(r'^(\d+)', grado_limpio)
+    if not match:
+        return 'OTRAS MODALIDADES'
+    numero = int(match.group(1))
+    if 1 <= numero <= 5:
+        return 'PRIMARIA'
+    elif 6 <= numero <= 9:
+        return 'BACHILLERATO'
+    elif 10 <= numero <= 11:
+        return 'MEDIA ACADÉMICA'
+    return 'OTRAS MODALIDADES'
 def _cargar_datos_carga_academica(sede_id=None, jornada_id=None, grado_url=None):
     """
     Función auxiliar centralizada para cargar TODOS los datos necesarios
@@ -2224,45 +2417,21 @@ def _cargar_datos_carga_academica(sede_id=None, jornada_id=None, grado_url=None)
 
     colegio_id = current_user.colegio_id
 
+    grado_url_key = _grado_key(grado_url)
+
     # 1. Obtener grupos con filtros
     grupos_query = Grupo.query.filter_by(colegio_id=colegio_id, activo=True)
     if sede_id:
         grupos_query = grupos_query.filter_by(sede_id=sede_id)
     if jornada_id:
         grupos_query = grupos_query.filter_by(jornada_id=jornada_id)
-    if grado_url:
-        grupos_query = grupos_query.filter(
-            func.replace(func.replace(Grupo.grado, '°', ''), 'º', '') == grado_url.replace('°', '').replace('º', ''))
 
     grupos = grupos_query.order_by(Grupo.grado, Grupo.nombre).all()
+    if grado_url_key:
+        grupos = [g for g in grupos if _grado_key(g.grado) == grado_url_key]
 
     # 2. Detectar nivel automáticamente basado en el NÚMERO del grado o palabras clave
-    def detectar_nivel(grado_raw):
-        grado_limpio = grado_raw.replace('°', '').replace('º', '').strip().lower()
-
-        # 1. Detectar Programas Especiales
-        if any(kw in grado_limpio for kw in ['aceleración', 'aceleracion', 'brújula', 'brujula', 'refuerzo', 'integración', 'integracion', 'especial']):
-            return 'PROGRAMAS ESPECIALES'
-
-        # 2. Detectar Preescolar
-        if any(kw in grado_limpio for kw in ['jardín', 'jardin', 'transición', 'transicion', 'preescolar', 'kinder', 'párvulo', 'parvulo', 'pre-jardin', 'prejardin']):
-            return 'PREESCOLAR'
-
-        # 3. Extraer el número
-        match = re.match(r'^(\d+)', grado_limpio)
-        if not match:
-            return 'OTRAS MODALIDADES'
-
-        numero = int(match.group(1))
-
-        if 1 <= numero <= 5:
-            return 'PRIMARIA'
-        elif 6 <= numero <= 9:
-            return 'BACHILLERATO'
-        elif 10 <= numero <= 11:
-            return 'MEDIA ACADÉMICA'
-        else:
-            return 'OTRAS MODALIDADES'
+    detectar_nivel = _detectar_nivel_carga
 
     # 3. Agrupar grupos por nivel detectado
     grupos_por_nivel = {}
@@ -2275,37 +2444,30 @@ def _cargar_datos_carga_academica(sede_id=None, jornada_id=None, grado_url=None)
     # 4. Para cada nivel, obtener sus materias y horas del plan
     datos_por_nivel = {}
     horas_plan_dict = {}
+    plan_items_colegio = PlanEstudios.query.filter_by(colegio_id=colegio_id, activo=True).all()
 
     for nivel, grupos_nivel in grupos_por_nivel.items():
         todos_materia_ids = set()
         for g in grupos_nivel:
-            grado_limpio = g.grado.replace('°', '').replace('º', '').strip()
-            ids = db.session.query(PlanEstudios.materia_id).filter(
-                PlanEstudios.colegio_id == colegio_id,
-                func.replace(func.replace(PlanEstudios.grado, '°', ''), 'º', '') == grado_limpio,
-                PlanEstudios.activo == True,
-                PlanEstudios.horas_semanales > 0
-            ).distinct().all()
-            todos_materia_ids.update([id[0] for id in ids])
+            gk = _grado_key(g.grado)
+            ids = [p.materia_id for p in plan_items_colegio
+                   if _grado_key(p.grado) == gk and int(p.horas_semanales or 0) > 0]
+            todos_materia_ids.update(ids)
 
         materias_nivel = Materia.query.filter(Materia.id.in_(list(todos_materia_ids))).order_by(
             Materia.nombre).all() if todos_materia_ids else []
 
         for g in grupos_nivel:
-            grado_limpio = g.grado.replace('°', '').replace('º', '').strip()
-            plan_items = PlanEstudios.query.filter(
-                PlanEstudios.colegio_id == colegio_id,
-                func.replace(func.replace(PlanEstudios.grado, '°', ''), 'º', '') == grado_limpio,
-                PlanEstudios.activo == True,
-                PlanEstudios.horas_semanales > 0
-            ).all()
-            for p in plan_items:
-                horas_plan_dict[(g.grado, p.materia_id)] = int(p.horas_semanales)
+            gk = _grado_key(g.grado)
+            for p in plan_items_colegio:
+                if _grado_key(p.grado) == gk and int(p.horas_semanales or 0) > 0:
+                    horas_plan_dict[(g.grado, p.materia_id)] = int(p.horas_semanales)
 
         datos_por_nivel[nivel] = {'grupos': grupos_nivel, 'materias': materias_nivel}
 
     # 5. Datos complementarios
     docentes = Docente.query.filter_by(colegio_id=colegio_id, activo=True).order_by(Docente.nombre).all()
+    cargas_docentes = cargas_docentes_colegio(colegio_id)
 
     grupo_ids = [g.id for g in grupos]
     asignaciones = GrupoMateria.query.filter(
@@ -2317,7 +2479,10 @@ def _cargar_datos_carga_academica(sede_id=None, jornada_id=None, grado_url=None)
 
     sedes = Sede.query.filter_by(colegio_id=colegio_id, activo=True).order_by(Sede.nombre).all()
     jornadas = Jornada.query.filter_by(colegio_id=colegio_id, activo=True).order_by(Jornada.nombre).all()
-    grados_unicos = sorted(list(set([g.grado for g in grupos])))
+    # grados_unicos se basa en todos los grupos activos del colegio para no perder opciones al filtrar
+    todos_grupos_colegio = Grupo.query.filter_by(colegio_id=colegio_id, activo=True).all()
+    grados_unicos = sorted(list(set([g.grado for g in todos_grupos_colegio])))
+    grupo_nivel_map = {g.id: detectar_nivel(g.grado) for g in grupos}
 
     return {
         'datos_por_nivel': datos_por_nivel,
@@ -2326,7 +2491,12 @@ def _cargar_datos_carga_academica(sede_id=None, jornada_id=None, grado_url=None)
         'sedes': sedes,
         'jornadas': jornadas,
         'grados_unicos': grados_unicos,
-        'horas_plan_dict': horas_plan_dict
+        'horas_plan_dict': horas_plan_dict,
+        'grado_key': _grado_key,
+        'grupos_filtrados_count': len(grupos),
+        'grupo_nivel_map': grupo_nivel_map,
+        'cargas_docentes': cargas_docentes,
+        'limite_horas_docente': LIMITE_HORAS_DOCENTE_SEMANAL,
     }
 
 
@@ -2345,125 +2515,292 @@ def gestion_carga_academica():
         current_sede_id=sede_id,
         current_jornada_id=jornada_id,
         current_grado=grado_url,
+        auto_completar_horario=False,
+        resumen_auto_horario=[],
         **data
     )
+
+
+def _guardar_y_autocompletar_carga(grupos, form, auto_completar=True):
+    """Guarda carga para grupos dados y ejecuta auto-completado post-commit.
+
+    Retorna (ok, cambios, resumen_auto, total_creadas_auto, error_msg).
+    No hace rollback de carga por fallo de auto-completado.
+    """
+    todas_las_materias = Materia.query.all()
+    nuevas_asignaciones = {}
+
+    for grupo in grupos:
+        for materia in todas_las_materias:
+            doc_id = form.get(f'docente_{grupo.id}_{materia.id}', type=int)
+            horas = form.get(f'horas_{grupo.id}_{materia.id}', 0, type=int)
+            if doc_id and horas > 0:
+                nuevas_asignaciones[(grupo.id, materia.id)] = {
+                    'docente_id': doc_id, 'horas': horas,
+                    'grupo': grupo, 'materia': materia
+                }
+
+    plan_items_colegio = PlanEstudios.query.filter_by(colegio_id=current_user.colegio_id, activo=True).all()
+    plan_por_grado = {}
+    for p in plan_items_colegio:
+        gk = _grado_key(p.grado)
+        plan_por_grado.setdefault(gk, []).append(p)
+
+    horas_por_grupo = {}
+    for (g_id, _m_id), data in nuevas_asignaciones.items():
+        horas_por_grupo[g_id] = horas_por_grupo.get(g_id, 0) + int(data['horas'])
+
+    errores_grupo = []
+    for grupo in grupos:
+        h_asignadas = horas_por_grupo.get(grupo.id, 0)
+        gk = _grado_key(grupo.grado)
+        plan_items = plan_por_grado.get(gk, [])
+        h_plan = sum(int(p.horas_semanales or 0) for p in plan_items)
+        if h_asignadas > h_plan:
+            sede_nombre = grupo.sede.nombre if getattr(grupo, 'sede', None) else 'Sin sede'
+            jornada_nombre = grupo.jornada.nombre if getattr(grupo, 'jornada', None) else 'Sin jornada'
+            errores_grupo.append(
+                f"Grupo {grupo.grado}{grupo.nombre} ({sede_nombre} / {jornada_nombre}, ID {grupo.id}): Plan={h_plan}h, Asignadas={h_asignadas}h"
+            )
+    if errores_grupo:
+        return False, 0, [], 0, "⚠️ Error: Horas exceden el Plan de Estudios por grupo. Detalles: " + "; ".join(errores_grupo)
+
+    horas_por_docente = {}
+    for (_g_id, _m_id), data in nuevas_asignaciones.items():
+        horas_por_docente[data['docente_id']] = horas_por_docente.get(data['docente_id'], 0) + int(data['horas'])
+    docentes_excedidos = []
+    for doc_id, total_h in horas_por_docente.items():
+        if total_h > 22:
+            doc = Docente.query.get(doc_id)
+            docentes_excedidos.append(
+                f"{doc.nombre if doc else 'Desconocido'}: {total_h}h (excede por {total_h - 22}h)")
+    if docentes_excedidos:
+        return False, 0, [], 0, f"⚠️ Error: Docentes exceden 22h semanales. Detalles: {'; '.join(docentes_excedidos)}"
+
+    cambios = 0
+    grupos_afectados_ids = set()
+    for grupo in grupos:
+        gk = _grado_key(grupo.grado)
+        ids_validos = set(p.materia_id for p in plan_por_grado.get(gk, []) if int(p.horas_semanales or 0) > 0)
+        for materia in todas_las_materias:
+            if materia.id not in ids_validos:
+                continue
+            doc_id = form.get(f'docente_{grupo.id}_{materia.id}', type=int)
+            horas = form.get(f'horas_{grupo.id}_{materia.id}', 0, type=int)
+            asignacion = GrupoMateria.query.filter_by(grupo_id=grupo.id, materia_id=materia.id, activo=True).first()
+            if doc_id and horas > 0:
+                if asignacion:
+                    if asignacion.docente_id != doc_id or asignacion.horas_semanales != horas:
+                        asignacion.docente_id = doc_id
+                        asignacion.horas_semanales = horas
+                        cambios += 1
+                        grupos_afectados_ids.add(grupo.id)
+                else:
+                    db.session.add(GrupoMateria(
+                        grupo_id=grupo.id, materia_id=materia.id,
+                        docente_id=doc_id, horas_semanales=horas, activo=True
+                    ))
+                    cambios += 1
+                    grupos_afectados_ids.add(grupo.id)
+            elif asignacion:
+                asignacion.activo = False
+                cambios += 1
+                grupos_afectados_ids.add(grupo.id)
+
+    db.session.commit()
+
+    resumen_auto = []
+    total_creadas_auto = 0
+    if auto_completar:
+        # Siempre intentar completar faltantes en los grupos del alcance guardado.
+        grupos_para_auto = [g.id for g in grupos]
+        try:
+            resultados_auto = auto_completar_horarios_grupos(grupos_para_auto, current_user.colegio_id, modo='completar')
+            for r in resultados_auto:
+                resumen_auto.append(r.to_dict())
+                total_creadas_auto += int(r.creadas or 0)
+        except Exception as e_auto:
+            db.session.rollback()
+            return True, cambios, [], 0, f"⚠️ Carga guardada, pero el auto-completado de horario falló: {str(e_auto)}"
+
+    return True, cambios, resumen_auto, total_creadas_auto, None
+
+
+@colegio_bp.route('/carga-academica/celda', methods=['POST'])
+@login_required
+def guardar_celda_carga_academica():
+    """Autosave de una celda de carga académica y auto-completado del grupo."""
+    grupo_id = request.form.get('grupo_id', type=int)
+    materia_id = request.form.get('materia_id', type=int)
+    docente_id = request.form.get('docente_id', type=int)
+    horas = request.form.get('horas', 0, type=int)
+
+    if not grupo_id or not materia_id:
+        return jsonify({'ok': False, 'error': 'grupo_id y materia_id son requeridos.'}), 400
+
+    grupo = Grupo.query.filter_by(id=grupo_id, colegio_id=current_user.colegio_id, activo=True).first()
+    if not grupo:
+        return jsonify({'ok': False, 'error': 'Grupo no encontrado o inactivo.'}), 404
+
+    plan_items = PlanEstudios.query.filter_by(colegio_id=current_user.colegio_id, activo=True).all()
+    gk = _grado_key(grupo.grado)
+    ids_validos = set(p.materia_id for p in plan_items if _grado_key(p.grado) == gk and int(p.horas_semanales or 0) > 0)
+    if materia_id not in ids_validos:
+        return jsonify({'ok': False, 'error': 'La materia no pertenece al plan activo del grado.'}), 400
+
+    try:
+        asignacion = GrupoMateria.query.filter_by(grupo_id=grupo.id, materia_id=materia_id, activo=True).first()
+        cambio = False
+        if docente_id and horas > 0:
+            if asignacion:
+                if asignacion.docente_id != docente_id or asignacion.horas_semanales != horas:
+                    asignacion.docente_id = docente_id
+                    asignacion.horas_semanales = horas
+                    cambio = True
+            else:
+                db.session.add(GrupoMateria(grupo_id=grupo.id, materia_id=materia_id, docente_id=docente_id, horas_semanales=horas, activo=True))
+                cambio = True
+        elif asignacion:
+            asignacion.activo = False
+            cambio = True
+
+        db.session.flush()
+        gms_activas = GrupoMateria.query.filter_by(grupo_id=grupo.id, activo=True).all()
+        total_horas = sum(int(gm.horas_semanales or 0) for gm in gms_activas)
+        h_plan = sum(int(p.horas_semanales or 0) for p in plan_items if _grado_key(p.grado) == gk)
+        if total_horas > h_plan:
+            db.session.rollback()
+            return jsonify({'ok': False, 'error': f'Horas del grupo exceden el plan ({total_horas}h > {h_plan}h).'}), 400
+
+        if docente_id and horas > 0:
+            total_doc = db.session.query(func.coalesce(func.sum(GrupoMateria.horas_semanales), 0)).filter(
+                GrupoMateria.docente_id == docente_id,
+                GrupoMateria.activo == True
+            ).join(Grupo, GrupoMateria.grupo_id == Grupo.id).filter(Grupo.colegio_id == current_user.colegio_id).scalar() or 0
+            if int(total_doc) > 22:
+                db.session.rollback()
+                doc = Docente.query.get(docente_id)
+                return jsonify({'ok': False, 'error': f"El docente {doc.nombre if doc else docente_id} excede 22h ({int(total_doc)}h)."}), 400
+
+        db.session.commit()
+
+        contraste = contraste_horario_vs_carga(grupo, current_user.colegio_id)
+        resumen = {
+            'grupo_id': grupo.id,
+            'grupo_nombre': f"{grupo.grado}{grupo.nombre}",
+            'nivel': _detectar_nivel_carga(grupo.grado),
+            'creadas': 0,
+            'conflictos': [],
+            'advertencias': [],
+            'meta': {
+                'horas_faltantes': contraste.get('horas_faltantes', []),
+                'docentes_pendientes': contraste.get('docentes_pendientes', []),
+                'faltantes_total': contraste.get('faltantes_total', 0),
+                'excesos_total': contraste.get('excesos_total', 0),
+                'clases_desfasadas': contraste.get('clases_desfasadas', 0),
+                'clases_huerfanas': contraste.get('clases_desfasadas', 0),
+                'horas_exceso': contraste.get('horas_exceso', []),
+            }
+        }
+        return jsonify({'ok': True, 'cambio': cambio, 'resumen': resumen})
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+@colegio_bp.route('/carga-academica/redistribuir/<int:grupo_id>', methods=['POST'])
+@login_required
+def redistribuir_carga_horario(grupo_id):
+    """Acción directa inline: libera huerfanas inactivas y reintenta auto-completar."""
+    grupo = Grupo.query.filter_by(id=grupo_id, colegio_id=current_user.colegio_id, activo=True).first()
+    if not grupo:
+        return jsonify({'ok': False, 'error': 'Grupo no encontrado o inactivo.'}), 404
+    try:
+        resultado = redistribuir_horario_grupo(grupo.id, current_user.colegio_id)
+        return jsonify(resultado)
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
 
 
 @colegio_bp.route('/carga-academica/guardar', methods=['POST'])
 @login_required
 def guardar_carga_academica():
-    """Guarda asignaciones con validaciones robustas y RENDERIZA directamente tras éxito"""
+    """Guarda asignaciones y auto-completa horarios faltantes (post-commit, no destructivo)."""
+    sede_id = request.form.get('sede_id', type=int)
+    jornada_id = request.form.get('jornada_id', type=int)
+    grado_url = request.form.get('grado', '').strip()
+    filtros_redirect = {
+        'sede_id': sede_id if sede_id else None,
+        'jornada_id': jornada_id if jornada_id else None,
+        'grado': grado_url if grado_url else None,
+    }
     try:
-        # Obtener todos los grupos activos del colegio
-        grupos = Grupo.query.filter_by(colegio_id=current_user.colegio_id, activo=True).all()
-        todas_las_materias = Materia.query.all()
-        nuevas_asignaciones = {}
+        grupos_query = Grupo.query.filter_by(colegio_id=current_user.colegio_id, activo=True)
+        if sede_id:
+            grupos_query = grupos_query.filter_by(sede_id=sede_id)
+        if jornada_id:
+            grupos_query = grupos_query.filter_by(jornada_id=jornada_id)
+        grupos = grupos_query.order_by(Grupo.grado, Grupo.nombre).all()
+        grado_url_key = _grado_key(grado_url)
+        if grado_url_key:
+            grupos = [g for g in grupos if _grado_key(g.grado) == grado_url_key]
 
-        # 1. RECOPILAR DATOS DEL FORMULARIO
-        for grupo in grupos:
-            for materia in todas_las_materias:
-                doc_id = request.form.get(f'docente_{grupo.id}_{materia.id}', type=int)
-                horas = request.form.get(f'horas_{grupo.id}_{materia.id}', 0, type=int)
-                if doc_id and horas > 0:
-                    nuevas_asignaciones[(grupo.id, materia.id)] = {
-                        'docente_id': doc_id, 'horas': horas,
-                        'grupo': grupo, 'materia': materia
-                    }
+        ok, cambios, resumen_auto, total_creadas_auto, error_msg = _guardar_y_autocompletar_carga(
+            grupos, request.form, auto_completar=False
+        )
+        if not ok:
+            flash(error_msg, 'danger')
+            return redirect(url_for('colegio.gestion_carga_academica', **filtros_redirect))
+        if error_msg:
+            flash(error_msg, 'warning')
 
-        # 2. VALIDAR HORAS POR GRADO VS PLAN DE ESTUDIOS
-        horas_por_grado = {}
-        for (g_id, m_id), data in nuevas_asignaciones.items():
-            horas_por_grado[data['grupo'].grado] = horas_por_grado.get(data['grupo'].grado, 0) + data['horas']
+        resumen_visible = []
+        grupos_con_pendientes = 0
+        for g in grupos:
+            contraste = contraste_horario_vs_carga(g, current_user.colegio_id)
+            meta = {
+                'horas_faltantes': contraste.get('horas_faltantes', []),
+                'docentes_pendientes': contraste.get('docentes_pendientes', []),
+                'faltantes_total': contraste.get('faltantes_total', 0),
+                'excesos_total': contraste.get('excesos_total', 0),
+                'clases_desfasadas': contraste.get('clases_desfasadas', 0),
+                'clases_huerfanas': contraste.get('clases_desfasadas', 0),
+                'horas_exceso': contraste.get('horas_exceso', []),
+            }
+            if meta['faltantes_total'] or meta['excesos_total'] or meta['clases_desfasadas']:
+                grupos_con_pendientes += 1
+                resumen_visible.append({
+                    'grupo_id': g.id,
+                    'grupo_nombre': f"{g.grado}{g.nombre}",
+                    'nivel': _detectar_nivel_carga(g.grado),
+                    'creadas': 0,
+                    'advertencias': [],
+                    'conflictos': [],
+                    'asignaciones': [],
+                    'meta': meta,
+                })
 
-        errores_grado = {}
-        for grado_raw, h_asignadas in horas_por_grado.items():
-            grado_limpio = grado_raw.replace('°', '').replace('º', '').strip()
-            plan_items = PlanEstudios.query.filter(
-                PlanEstudios.colegio_id == current_user.colegio_id,
-                func.replace(func.replace(PlanEstudios.grado, '°', ''), 'º', '') == grado_limpio,
-                PlanEstudios.activo == True
-            ).all()
-            h_plan = sum(int(p.horas_semanales) for p in plan_items)
-            if h_asignadas > h_plan:
-                errores_grado[grado_raw] = {'plan': h_plan, 'asignadas': h_asignadas}
+        if grupos_con_pendientes:
+            flash(f'✅ Carga guardada: {cambios} cambio(s). {grupos_con_pendientes} grupo(s) con diferencias frente al horario. Revisa el resumen.', 'warning')
+        else:
+            flash(f'✅ Carga guardada: {cambios} cambio(s). Horario alineado con la asignación académica.', 'success')
 
-        if errores_grado:
-            msg = "; ".join(
-                [f"Grado {g}: Plan={d['plan']}h, Asignadas={d['asignadas']}h" for g, d in errores_grado.items()])
-            flash(f"⚠️ Error: Horas exceden el Plan de Estudios. Detalles: {msg}", 'danger')
-            return redirect(url_for('colegio.gestion_carga_academica'))
-
-        # 3. VALIDAR MÁXIMO 22H POR DOCENTE
-        horas_por_docente = {}
-        for (g_id, m_id), data in nuevas_asignaciones.items():
-            horas_por_docente[data['docente_id']] = horas_por_docente.get(data['docente_id'], 0) + data['horas']
-
-        docentes_excedidos = []
-        for doc_id, total_h in horas_por_docente.items():
-            if total_h > 22:
-                doc = Docente.query.get(doc_id)
-                docentes_excedidos.append(
-                    f"{doc.nombre if doc else 'Desconocido'}: {total_h}h (excede por {total_h - 22}h)")
-
-        if docentes_excedidos:
-            flash(f"⚠️ Error: Docentes exceden 22h semanales. Detalles: {'; '.join(docentes_excedidos)}", 'danger')
-            return redirect(url_for('colegio.gestion_carga_academica'))
-
-        # 4. GUARDAR ASIGNACIONES EN BASE DE DATOS
-        cambios = 0
-        materias_validas_por_grado = {}
-
-        for grupo in grupos:
-            grado_limpio = grupo.grado.replace('°', '').replace('º', '').strip()
-            ids_validos = db.session.query(PlanEstudios.materia_id).filter(
-                PlanEstudios.colegio_id == current_user.colegio_id,
-                func.replace(func.replace(PlanEstudios.grado, '°', ''), 'º', '') == grado_limpio,
-                PlanEstudios.activo == True,
-                PlanEstudios.horas_semanales > 0
-            ).distinct().all()
-            materias_validas_por_grado[grupo.id] = set([id[0] for id in ids_validos])
-
-        for grupo in grupos:
-            ids_validos = materias_validas_por_grado.get(grupo.id, set())
-            for materia in todas_las_materias:
-                if materia.id not in ids_validos:
-                    continue
-
-                doc_id = request.form.get(f'docente_{grupo.id}_{materia.id}', type=int)
-                horas = request.form.get(f'horas_{grupo.id}_{materia.id}', 0, type=int)
-
-                asignacion = GrupoMateria.query.filter_by(
-                    grupo_id=grupo.id, materia_id=materia.id, activo=True
-                ).first()
-
-                if doc_id and horas > 0:
-                    if asignacion:
-                        if asignacion.docente_id != doc_id or asignacion.horas_semanales != horas:
-                            asignacion.docente_id = doc_id
-                            asignacion.horas_semanales = horas
-                            cambios += 1
-                    else:
-                        db.session.add(GrupoMateria(
-                            grupo_id=grupo.id, materia_id=materia.id,
-                            docente_id=doc_id, horas_semanales=horas, activo=True
-                        ))
-                        cambios += 1
-                elif asignacion:
-                    asignacion.activo = False
-                    cambios += 1
-
-        db.session.commit()
-        flash(f'✅ Carga académica actualizada. {cambios} cambios realizados.', 'success')
-
-        # ✅ SOLUCIÓN CLAVE: Renderizar directamente con datos frescos tras éxito
-        # No usamos redirect, sino que recargamos los datos y pintamos la página
-        data = _cargar_datos_carga_academica()
-        return render_template('colegio/carga_academica.html', **data)
+        data = _cargar_datos_carga_academica(sede_id, jornada_id, grado_url)
+        return render_template(
+            'colegio/carga_academica.html',
+            current_sede_id=sede_id,
+            current_jornada_id=jornada_id,
+            current_grado=grado_url,
+            auto_completar_horario=True,
+            resumen_auto_horario=resumen_visible,
+            **data
+        )
 
     except Exception as e:
         db.session.rollback()
         flash(f' Error al guardar: {str(e)}', 'danger')
-        return redirect(url_for('colegio.gestion_carga_academica'))
+        return redirect(url_for('colegio.gestion_carga_academica', **filtros_redirect))
 
 
 # ==========================================================

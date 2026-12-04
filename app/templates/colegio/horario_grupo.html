@@ -37,10 +37,56 @@ Horario - {{ grupo.grado }}{{ grupo.nombre }}
     {% endwith %}
 
     <!-- Alerta de validación -->
-    <div class="alert alert-info mb-4">
+    <div class="alert alert-info mb-3">
         <i class="bi bi-info-circle"></i>
-        <strong>Importante:</strong> El sistema validará que ningún docente exceda las <strong>22 horas semanales</strong> y que no tenga <strong>cruces de horario</strong>.
+        <strong>Organización del administrador:</strong> el horario se guarda como punto de partida. El sistema contrasta contra Asignación Académica y valida <strong>22h</strong> y cruces, sin reacomodos destructivos automáticos.
     </div>
+
+    {% if contraste %}
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-white"><strong><i class="bi bi-clipboard-check me-2"></i>Contraste Horario vs. Asignación Académica</strong></div>
+        <div class="card-body py-3">
+            {% if contraste.horas_faltantes %}
+            <div class="mb-2">
+                <strong class="text-danger">Horas faltantes respecto a Asignación Académica:</strong>
+                <div class="small mt-1">
+                    {% for m in contraste.horas_faltantes %}
+                    <span class="badge text-bg-light border me-1 mb-1">{{ m.materia }}: carga {{ m.horas_carga }}h / ubicadas {{ m.horas_ubicadas }}h / faltan {{ m.faltan }}h ({{ m.docente }}{% if m.docente_completo %}, ya completó 22h{% endif %})</span>
+                    {% endfor %}
+                </div>
+            </div>
+            {% else %}
+            <div class="small text-success mb-2"><i class="bi bi-check-circle me-1"></i>Sin horas faltantes respecto a la Asignación Académica.</div>
+            {% endif %}
+
+            {% if contraste.horas_exceso %}
+            <div class="mb-2">
+                <strong class="text-warning">Exceso/descuadre en horario:</strong>
+                <div class="small mt-1">
+                    {% for m in contraste.horas_exceso %}
+                    <span class="badge text-bg-warning me-1 mb-1">{{ m.materia }}: ubicadas {{ m.horas_ubicadas }}h de {{ m.horas_carga }}h asignadas (+{{ m.exceso }}h)</span>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+
+            {% if contraste.clases_desfasadas %}
+            <div class="small text-warning mb-2"><i class="bi bi-exclamation-triangle me-1"></i>{{ contraste.clases_desfasadas }} clase(s) en horario pertenecen a asignaciones inactivas/desfasadas.</div>
+            {% endif %}
+
+            <div>
+                <strong>Docentes (estado de horario):</strong>
+                <div class="small mt-1">
+                    {% for d in contraste.docentes_pendientes %}
+                    <span class="badge {% if d.completo %}text-bg-secondary{% else %}text-bg-light border{% endif %} me-1 mb-1">
+                        {{ d.docente }}: {{ d.carga_actual }}/{{ d.limite }}h{% if d.completo %} (completó horario){% endif %}{% if d.pendientes_grupo %} · faltan {{ d.pendientes_grupo }}h en este grupo{% endif %}
+                    </span>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
 
     <!-- Formulario de Horario -->
     <form method="POST" id="form-horario">
@@ -77,19 +123,24 @@ Horario - {{ grupo.grado }}{{ grupo.nombre }}
                                            onchange="validarSeleccion(this)">
                                         <option value="">-- Vacío --</option>
                                         {% for gm in grupo_materias %}
+                                            {% set carga_doc = cargas_docentes.get(gm.docente_id, 0) if gm.docente_id else 0 %}
+                                            {% set docente_completo = gm.docente_id and carga_doc >= limite_horas_docente %}
+                                            {% set es_seleccionada = clase and clase.grupo_materia_id == gm.id %}
+                                            {% if (not docente_completo) or es_seleccionada %}
                                             <option value="{{ gm.id }}"
                                                     data-docente-id="{{ gm.docente_id if gm.docente else '' }}"
-                                                    {% if clase and clase.grupo_materia_id == gm.id %}selected{% endif %}>
+                                                    {% if es_seleccionada %}selected{% endif %}>
                                                 {{ gm.materia.nombre }}
                                                 {% if gm.docente %}
                                                     <br><small class="text-muted">
-                                                        👨‍🏫 {{ gm.docente.nombre|truncate(20, True, '...') }}
+                                                        👨‍🏫 {{ gm.docente.nombre|truncate(20, True, '...') }}{% if docente_completo %} (22h completo){% endif %}
                                                         <br>📚 Grupo: {{ grupo.grado }}{{ grupo.nombre }}
                                                     </small>
                                                 {% else %}
                                                     <br><small class="text-muted fst-italic">Sin docente asignado</small>
                                                 {% endif %}
                                             </option>
+                                            {% endif %}
                                         {% endfor %}
                                     </select>
                                 </td>

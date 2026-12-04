@@ -128,30 +128,74 @@
         </div>
     </div>
 
+    <!-- Estado operativo visible: autosave -->
+    <div class="card border-0 shadow-sm mb-3">
+        <div class="card-body py-2">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div class="small text-muted"><i class="bi bi-magic me-1"></i>Autosave activo: al cambiar docente/horas se guarda la asignación. El contraste muestra faltantes/exceso frente al horario real del grupo (sin reacomodos destructivos, respeta 22h/cruces).</div>
+                <div id="autosave-status" class="small text-muted"></div>
+            </div>
+        </div>
+    </div>
+
     <!-- Formulario único -->
     <form method="POST" action="{{ url_for('colegio.guardar_carga_academica') }}">
 
         <!-- ✅ CORRECCIÓN 1: Token CSRF Obligatorio -->
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="sede_id" value="{{ current_sede_id or '' }}">
+        <input type="hidden" name="jornada_id" value="{{ current_jornada_id or '' }}">
+        <input type="hidden" name="grado" value="{{ current_grado or '' }}">
 
+        {% if not datos_por_nivel %}
+        <div class="alert alert-warning">
+            <i class="bi bi-exclamation-triangle me-2"></i>
+            No hay grupos/materias para los filtros seleccionados. Ajusta sede, jornada o grado y pulsa <strong>Filtrar</strong>.
+            {% if current_sede_id or current_jornada_id or current_grado %}
+            También puedes <a href="{{ url_for('colegio.gestion_carga_academica') }}">limpiar filtros</a>.
+            {% endif %}
+        </div>
+        {% endif %}
+
+        {% set ns = namespace(grupos_renderizados=0) %}
         {% for nivel, datos in datos_por_nivel.items() %}
         {% if datos.grupos and datos.materias %}
+        {% set ns.grupos_renderizados = ns.grupos_renderizados + (datos.grupos|length) %}
 
-        <div class="d-flex align-items-center mb-2 mt-4">
-            {% if nivel == 'PREESCOLAR' %}
-                <span class="badge header-preescolar px-3 py-2 fs-6"><i class="bi bi-heart-fill me-1"></i>{{ nivel }}</span>
-            {% elif nivel == 'PRIMARIA' %}
-                <span class="badge header-primaria px-3 py-2 fs-6"><i class="bi bi-square-fill me-1"></i>{{ nivel }}</span>
-            {% elif nivel == 'BACHILLERATO' %}
-                <span class="badge header-bachillerato px-3 py-2 fs-6"><i class="bi bi-book-fill me-1"></i>{{ nivel }}</span>
-            {% elif nivel == 'MEDIA ACADÉMICA' %}
-                <span class="badge header-media px-3 py-2 fs-6"><i class="bi bi-star-fill me-1"></i>{{ nivel }}</span>
-            {% elif nivel == 'PROGRAMAS ESPECIALES' %}
-                <span class="badge header-especiales px-3 py-2 fs-6"><i class="bi bi-exclamation-triangle-fill me-1"></i>{{ nivel }}</span>
-            {% else %}
-                <span class="badge header-otras px-3 py-2 fs-6"><i class="bi bi-gear-fill me-1"></i>{{ nivel }}</span>
-            {% endif %}
-            <span class="badge bg-light text-dark ms-2">{{ datos.grupos|length }} grupos - {{ datos.materias|length }} materias</span>
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2 mt-4 nivel-header" data-nivel="{{ nivel }}">
+            <div class="d-flex align-items-center gap-2">
+                {% if nivel == 'PREESCOLAR' %}
+                    <span class="badge header-preescolar px-3 py-2 fs-6"><i class="bi bi-heart-fill me-1"></i>{{ nivel }}</span>
+                {% elif nivel == 'PRIMARIA' %}
+                    <span class="badge header-primaria px-3 py-2 fs-6"><i class="bi bi-square-fill me-1"></i>{{ nivel }}</span>
+                {% elif nivel == 'BACHILLERATO' %}
+                    <span class="badge header-bachillerato px-3 py-2 fs-6"><i class="bi bi-book-fill me-1"></i>{{ nivel }}</span>
+                {% elif nivel == 'MEDIA ACADÉMICA' %}
+                    <span class="badge header-media px-3 py-2 fs-6"><i class="bi bi-star-fill me-1"></i>{{ nivel }}</span>
+                {% elif nivel == 'PROGRAMAS ESPECIALES' %}
+                    <span class="badge header-especiales px-3 py-2 fs-6"><i class="bi bi-exclamation-triangle-fill me-1"></i>{{ nivel }}</span>
+                {% else %}
+                    <span class="badge header-otras px-3 py-2 fs-6"><i class="bi bi-gear-fill me-1"></i>{{ nivel }}</span>
+                {% endif %}
+                <span class="badge bg-light text-dark">{{ datos.grupos|length }} grupos - {{ datos.materias|length }} materias</span>
+            </div>
+            <div class="nivel-status-wrap d-flex flex-wrap gap-2" id="nivel-status-{{ nivel|replace(' ','-')|replace('Á','A')|replace('É','E')|replace('Í','I')|replace('Ó','O')|replace('Ú','U') }}" data-nivel="{{ nivel }}">
+                {% for r in resumen_auto_horario %}
+                    {% set meta = r.meta if r.meta is defined and r.meta else {} %}
+                    {% set huerfanas = meta.clases_huerfanas if meta.clases_huerfanas is defined else 0 %}
+                    {% set r_nivel = grupo_nivel_map.get(r.grupo_id) if grupo_nivel_map is defined else None %}
+                    {% if r_nivel == nivel and (r.creadas or r.conflictos or huerfanas) %}
+                    <div class="alert alert-warning py-1 px-2 mb-0 small d-flex flex-wrap align-items-center gap-2 resumen-grupo" data-grupo-id="{{ r.grupo_id }}" id="resumen-grupo-{{ r.grupo_id }}" data-nivel="{{ nivel }}">
+                        <span class="fw-semibold">{{ r.grupo_nombre }}</span>
+                        {% if r.creadas %}<span class="badge bg-primary">{{ r.creadas }} creadas</span>{% endif %}
+                        {% if r.conflictos %}<span class="badge bg-warning text-dark">{{ r.conflictos|length }} pendiente(s)</span>{% endif %}
+                        {% if huerfanas %}<span class="badge bg-danger">{{ huerfanas }} huérfana(s)</span>{% endif %}
+                        <button type="button" class="btn btn-sm btn-outline-primary btn-redistribuir py-0" data-grupo-id="{{ r.grupo_id }}"><i class="bi bi-arrow-repeat me-1"></i>Sincronizar / ver contraste</button>
+                        <span class="redistribuir-status text-muted"></span>
+                    </div>
+                    {% endif %}
+                {% endfor %}
+            </div>
         </div>
 
         <!-- TABLA CON SCROLL -->
@@ -180,13 +224,17 @@
                             {% set clave_asignacion = (grupo.id, materia.id) %}
                             {% set id_docente_actual = asignaciones_dict.get(clave_asignacion) %}
 
-                            <select name="docente_{{ grupo.id }}_{{ materia.id }}" class="form-select form-select-sm mb-1">
+                            <select name="docente_{{ grupo.id }}_{{ materia.id }}" class="form-select form-select-sm mb-1 celda-carga"
+                                    data-grupo-id="{{ grupo.id }}" data-materia-id="{{ materia.id }}" data-campo="docente">
                                 <option value="">Sin asignar</option>
                                 {% for docente in docentes %}
+                                {% set carga_doc = cargas_docentes.get(docente.id, 0) %}
+                                {% if (carga_doc < limite_horas_docente) or (id_docente_actual and id_docente_actual == docente.id) %}
                                 <option value="{{ docente.id }}"
                                     {% if id_docente_actual and id_docente_actual == docente.id %}selected{% endif %}>
-                                    {{ docente.nombre.split(' ')[0] }}
+                                    {{ docente.nombre.split(' ')[0] }}{% if carga_doc >= limite_horas_docente %} (22h completo){% endif %}
                                 </option>
+                                {% endif %}
                                 {% endfor %}
                             </select>
 
@@ -201,7 +249,8 @@
 
                             <input type="number" name="horas_{{ grupo.id }}_{{ materia.id }}"
                                    value="{{ horas_default }}" min="0" max="10"
-                                   class="form-control form-control-sm" placeholder="Horas">
+                                   class="form-control form-control-sm celda-carga" placeholder="Horas"
+                                   data-grupo-id="{{ grupo.id }}" data-materia-id="{{ materia.id }}" data-campo="horas">
                         </td>
                         {% endfor %}
                     </tr>
@@ -213,25 +262,191 @@
         {% endif %}
         {% endfor %}
 
+        {% if ns.grupos_renderizados == 0 %}
+        <div class="alert alert-warning mt-3">
+            <i class="bi bi-exclamation-triangle me-2"></i>
+            No se renderizaron grupos. Causas comunes: los grupos del filtro no tienen materias activas con horas en el Plan de Estudios, o el filtro no coincide con la sede/jornada del grupo.
+            Revisa filtros y el Plan de Estudios del grado.
+        </div>
+        {% endif %}
+
         <!-- Botones -->
-        <div class="card-footer bg-light d-flex justify-content-end gap-2 p-3 mt-3">
-            <button type="reset" class="btn btn-outline-secondary"><i class="bi bi-x-circle me-2"></i>Cancelar</button>
-            <button type="submit" class="btn btn-success btn-lg"><i class="bi bi-save me-2"></i>Guardar Cambios</button>
+        <div class="card-footer bg-light p-3 mt-3">
+            <div class="d-flex justify-content-end gap-2">
+                <button type="reset" class="btn btn-outline-secondary"><i class="bi bi-x-circle me-2"></i>Cancelar</button>
+                <button type="submit" class="btn btn-success btn-lg"><i class="bi bi-save me-2"></i>Guardar Cambios</button>
+            </div>
+            <div class="text-muted small mt-2 text-end">Respaldo: guarda todo el filtro visible y ejecuta auto-completado con resumen arriba.</div>
         </div>
     </form>
 
-    <!-- Instrucciones -->
     <div class="alert alert-info mt-4">
         <i class="bi bi-info-circle me-2"></i><strong>Instrucciones:</strong>
         <ul class="mb-0 mt-2">
-            <li>Seleccione el docente responsable para cada materia en cada grupo</li>
-            <li>Indique el número de horas semanales para cada asignatura</li>
-            <li>Deje en "Sin asignar" si la materia no se dicta en ese grupo</li>
-            <li>Presione "Guardar Cambios" para aplicar las asignaciones</li>
-            <li>Los docentes verán automáticamente estas materias en su dashboard</li>
+            <li>Al cambiar docente u horas, la celda se guarda automáticamente y se intenta auto-completar el horario faltante del grupo.</li>
+            <li>El auto-completado es no destructivo: respeta horario manual, cruces de docentes y límite de 22h.</li>
+            <li>Usa “Guardar Cambios” como respaldo para persistir todo el filtro visible y ver el resumen completo.</li>
         </ul>
     </div>
 
 </div>
 
+<script>
+(function() {
+  const csrf = document.querySelector('input[name="csrf_token"]')?.value || '';
+  const statusEl = document.getElementById('autosave-status');
+  const grupoNivelMap = {{ grupo_nivel_map|default({})|tojson|safe }};
+  const timers = new Map();
+
+  function setStatus(msg, cls) {
+    if (!statusEl) return;
+    statusEl.className = 'small mt-1 ' + (cls || 'text-muted');
+    statusEl.textContent = msg;
+  }
+
+  function nivelId(nivel) {
+    return 'nivel-status-' + String(nivel || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9]+/g,'-');
+  }
+
+  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g, m=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));}
+
+  function renderResumen(r) {
+    if (!r) return;
+    const meta = r.meta || {};
+    const creadas = Number(r.creadas || 0);
+    const horasFaltantes = (meta.horas_faltantes || []).filter(Boolean);
+    const horasExceso = (meta.horas_exceso || []).filter(Boolean);
+    const docentesPend = (meta.docentes_pendientes || []).filter(Boolean);
+    const huerfanas = Number(meta.clases_huerfanas || meta.clases_desfasadas || 0);
+    const conf = (r.conflictos || []).filter(Boolean);
+    const gid = r.grupo_id;
+    const existing = gid ? document.getElementById(`resumen-grupo-${gid}`) : null;
+    const hayAlgo = creadas || horasFaltantes.length || horasExceso.length || docentesPend.length || huerfanas || conf.length;
+    if (!hayAlgo) { if (existing) existing.remove(); return; }
+    const nivel = r.nivel || grupoNivelMap[String(gid)] || grupoNivelMap[gid];
+    let container = null;
+    if (nivel) container = document.getElementById(nivelId(nivel));
+    if (!container) container = document.querySelector('.nivel-status-wrap');
+    if (!container) return;
+
+    const wrap = existing || document.createElement('div');
+    wrap.className = 'alert alert-warning py-2 px-2 mb-2 small resumen-grupo w-100';
+    if (gid) { wrap.dataset.grupoId = gid; wrap.id = `resumen-grupo-${gid}`; wrap.dataset.nivel = nivel || ''; }
+    const faltantesHtml = horasFaltantes.length ? `<div class="mt-1"><strong>Faltan en horario (vs. Asignación Académica):</strong> ${horasFaltantes.map(h=>`${esc(h.materia)}: asignadas ${h.horas_carga}h, en horario ${h.horas_ubicadas}h, faltan ${h.faltan}h (${esc(h.docente)}${h.docente_completo ? ', 22h completo' : ''})`).join(' | ')}</div>` : `<div class="mt-1 text-success">Horario alineado con la Asignación Académica.</div>`;
+    const excesoHtml = horasExceso.length ? `<div class="mt-1"><strong>Exceso/descuadre en horario:</strong> ${horasExceso.map(h=>`${esc(h.materia)}: en horario ${h.horas_ubicadas}h de ${h.horas_carga}h asignadas (+${h.exceso}h)`).join(' | ')}</div>` : '';
+    const docentesHtml = docentesPend.length ? `<div class="mt-1"><strong>Docentes:</strong> ${docentesPend.map(d=>`${esc(d.docente)}: ${d.carga_actual}/${d.limite}h ocupadas${d.completo ? ' (horario completo)' : ''}${d.pendientes_grupo?`; faltan ${d.pendientes_grupo}h en este grupo`:''}`).join(' | ')}</div>` : '';
+    wrap.innerHTML = `
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="fw-semibold">${esc(r.grupo_nombre || 'Grupo')}
+          ${horasFaltantes.length ? `<span class="badge bg-warning text-dark">${meta.faltantes_total || horasFaltantes.reduce((a,b)=>a+Number(b.faltan||0),0)}h faltantes</span>` : `<span class="badge bg-success">Alineado</span>`}
+          ${horasExceso.length ? `<span class="badge bg-danger">${meta.excesos_total || horasExceso.length}h exceso</span>` : ''}
+          ${huerfanas ? `<span class="badge bg-secondary">${huerfanas} desfasada(s)</span>` : ''}
+        </div>
+        <button type="button" class="btn btn-sm btn-outline-primary btn-redistribuir py-0" data-grupo-id="${gid || ''}"><i class="bi bi-arrow-repeat me-1"></i>Sincronizar / ver contraste</button>
+      </div>
+      ${faltantesHtml}
+      ${excesoHtml}
+      ${docentesHtml}
+      <div class="redistribuir-status text-muted mt-1"></div>
+    `;
+    if (!existing) container.prepend(wrap);
+    else { existing.innerHTML = wrap.innerHTML; existing.className = wrap.className; }
+  }
+
+  async function guardarCelda(grupoId, materiaId) {
+    const docenteSel = document.querySelector(`select.celda-carga[data-grupo-id="${grupoId}"][data-materia-id="${materiaId}"]`);
+    const horasInp = document.querySelector(`input.celda-carga[data-grupo-id="${grupoId}"][data-materia-id="${materiaId}"]`);
+    if (!docenteSel || !horasInp) return;
+    const fd = new FormData();
+    fd.append('csrf_token', csrf);
+    fd.append('grupo_id', grupoId);
+    fd.append('materia_id', materiaId);
+    fd.append('docente_id', docenteSel.value || '');
+    fd.append('horas', horasInp.value || '0');
+    setStatus('Guardando carga y auto-completando horario...', 'text-primary');
+    try {
+      const resp = await fetch('{{ url_for("colegio.guardar_celda_carga_academica") }}', {
+        method: 'POST',
+        body: fd,
+        headers: {'X-Requested-With': 'XMLHttpRequest'}
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        setStatus(data.error || 'Error al guardar.', 'text-danger');
+        return;
+      }
+      if (data.auto_error) {
+        setStatus('Carga guardada, pero falló el contraste: ' + data.auto_error, 'text-warning');
+      } else if (data.resumen) {
+        const r = data.resumen;
+        if (!r.nivel && grupoNivelMap) r.nivel = grupoNivelMap[String(r.grupo_id)] || grupoNivelMap[r.grupo_id];
+        renderResumen(r);
+        const meta = r.meta || {};
+        const falt = Number(meta.faltantes_total || 0);
+        const exc = Number(meta.excesos_total || 0);
+        if (falt || exc) {
+          setStatus(`${r.grupo_nombre}: carga guardada. ${falt}h faltantes y ${exc}h en exceso frente al horario.`, 'text-warning');
+        } else {
+          setStatus(`${r.grupo_nombre}: carga guardada y alineada con el horario.`, 'text-success');
+        }
+      } else {
+        setStatus('Carga guardada.', 'text-success');
+      }
+    } catch (e) {
+      setStatus('Error de red al guardar: ' + e, 'text-danger');
+    }
+  }
+
+  function programarGuardado(el) {
+    const grupoId = el.dataset.grupoId;
+    const materiaId = el.dataset.materiaId;
+    const key = `${grupoId}:${materiaId}`;
+    clearTimeout(timers.get(key));
+    timers.set(key, setTimeout(() => guardarCelda(grupoId, materiaId), 500));
+  }
+
+  async function redistribuirGrupo(grupoId, btn) {
+    if (!grupoId) return;
+    const wrap = document.getElementById(`resumen-grupo-${grupoId}`) || btn?.closest('.resumen-grupo');
+    const status = wrap?.querySelector('.redistribuir-status');
+    if (btn) btn.disabled = true;
+    if (status) { status.className = 'small mt-1 text-primary'; status.textContent = 'Sincronizando horario y asignación académica...'; }
+    const fd = new FormData();
+    fd.append('csrf_token', csrf);
+    try {
+      const resp = await fetch(`{{ url_for("colegio.redistribuir_carga_horario", grupo_id=0) }}`.replace('/0', `/${grupoId}`), {
+        method: 'POST', body: fd, headers: {'X-Requested-With': 'XMLHttpRequest'}
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        if (status) { status.className = 'small mt-1 text-danger'; status.textContent = data.error || 'Error al redistribuir.'; }
+      } else {
+        if (!data.nivel && grupoNivelMap) data.nivel = grupoNivelMap[String(data.grupo_id)] || grupoNivelMap[data.grupo_id];
+        renderResumen(data);
+        const meta = data.meta || {};
+        const falt = Number(meta.faltantes_total || 0);
+        const st = document.querySelector(`#resumen-grupo-${data.grupo_id} .redistribuir-status`);
+        if (st) {
+          st.className = 'redistribuir-status ' + (falt ? 'text-warning' : 'text-success');
+          st.textContent = `Sincronizado. ${data.liberadas_huerfanas || 0} clase(s) desfasada(s) liberada(s)${falt ? `, ${falt}h pendientes frente a asignación académica` : ', horario alineado con asignación académica'}.`;
+        }
+      }
+    } catch (e) {
+      if (status) { status.className = 'small mt-1 text-danger'; status.textContent = 'Error de red: ' + e; }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('.btn-redistribuir');
+    if (btn) redistribuirGrupo(btn.dataset.grupoId, btn);
+  });
+
+  document.querySelectorAll('.celda-carga').forEach(el => {
+    el.addEventListener('change', () => programarGuardado(el));
+    if (el.tagName === 'INPUT') el.addEventListener('blur', () => programarGuardado(el));
+  });
+})();
+</script>
 {% endblock %}
