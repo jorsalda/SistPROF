@@ -109,14 +109,15 @@ def _escudo_url(colegio) -> str | None:
     path = getattr(colegio, "escudo_path", None)
     if not path:
         return None
-    # Si ya es una URL completa (empieza con http), devolverla tal cual
+
+    # ✅ Si ya es una URL de Supabase (empieza con http), devolverla tal cual
     if path.startswith("http://") or path.startswith("https://"):
         return path
-    # Si es un path local, usar la lógica anterior
+
+    # Si es un path local viejo (para no romper lo que ya existía)
     abs_path = _escudo_abs_path(path)
     if not abs_path:
         return None
-    # (El resto del código actual de _escudo_url)
     return url_for('static', filename=path)
 
 
