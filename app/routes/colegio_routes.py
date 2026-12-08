@@ -1,8 +1,13 @@
-from flask import Blueprint, render_template, redirect, url_for, request, flash, abort, session, jsonify, send_file
+from flask import Blueprint, render_template, redirect, url_for, request, flash, abort, session, jsonify, send_file, current_app
 from flask_login import login_required, current_user
 from datetime import datetime, timedelta
+import os
 import re
+import json
+import uuid
 from werkzeug.security import generate_password_hash
+from werkzeug.utils import secure_filename
+from sqlalchemy import or_
 from sqlalchemy import func
 from sqlalchemy.orm import joinedload
 from app.models.coordinador import Coordinador
@@ -35,6 +40,7 @@ from app.models.areas_gestion import AreaGestion
 from app.models.notification_log import NotificationLog
 from app.models.citacion_acudiente import CitacionAcudiente
 from app.models.acudiente import Acudiente
+from app.models.estudiante_acudiente import EstudianteAcudiente
 from app.models.plan_estudios import PlanEstudios
 from app.models.plan_estudios_max_horas import PlanEstudiosMaxHoras
 from app.models.nivel_materia import NivelMateria
@@ -61,11 +67,165 @@ from app.utils.permisos_catalogo import CATALOGO, catalogo_por_grupo
 from app.models.permiso_usuario import PermisoUsuario
 from app.models.alerta import Alerta  # ✅ AGREGAR ESTA LÍNEA
 from app.models.novedad import Novedad
+from app.services.citacion_notifier import enviar_citacion_por_correo
 colegio_bp = Blueprint(
     "colegio",
     __name__,
     url_prefix="/dashboard"
 )
+
+
+# ==========================================================
+# ESCUDO INSTITUCIONAL (multi-tenant, seguro)
+# ==========================================================
+ALLOWED_ESCUDO_EXTENSIONS = {"png", "jpg", "jpeg", "webp"}
+ALLOWED_ESCUDO_MIMES = {"image/png", "image/jpeg", "image/webp"}
+MAX_ESCUDO_BYTES = 2 * 1024 * 1024  # 2 MB
+
+
+def _colegio_static_folder() -> str:
+    # Usa la carpeta static real de Flask (../static según create_app)
+    try:
+        folder = current_app.static_folder
+        if folder:
+            return os.path.abspath(folder)
+    except Exception:
+        pass
+    return os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "static"))
+
+
+def _escudo_abs_path(escudo_path: str | None) -> str | None:
+    if not escudo_path:
+        return None
+    static_folder = _colegio_static_folder()
+    abs_path = os.path.abspath(os.path.join(static_folder, escudo_path))
+    # evitar path traversal
+    if not abs_path.startswith(static_folder + os.sep):
+        return None
+    return abs_path
+
+
+def _escudo_url(colegio) -> str | None:
+    path = getattr(colegio, "escudo_path", None)
+    if not path:
+        return None
+    abs_path = _escudo_abs_path(path)
+    if not abs_path or not os.path.exists(abs_path):
+        return None
+    # cache-buster por mtime
+    try:
+        v = int(os.path.getmtime(abs_path))
+    except Exception:
+        v = 0
+    return url_for("static", filename=path, v=v)
+
+
+def _eliminar_escudo_archivo(colegio) -> None:
+    abs_path = _escudo_abs_path(getattr(colegio, "escudo_path", None))
+    if abs_path and os.path.exists(abs_path):
+        try:
+            os.remove(abs_path)
+        except Exception:
+            pass
+
+
+def _guardar_escudo_archivo(colegio, archivo) -> str:
+    filename = secure_filename(archivo.filename or "")
+    ext = (filename.rsplit(".", 1)[-1].lower() if "." in filename else "")
+    if ext not in ALLOWED_ESCUDO_EXTENSIONS:
+        raise ValueError("Formato no permitido. Usa PNG, JPG/JPEG o WEBP.")
+
+    mimetype = (archivo.mimetype or "").lower().strip()
+    if mimetype and mimetype not in ALLOWED_ESCUDO_MIMES:
+        raise ValueError("Tipo de archivo no permitido.")
+
+    # Validar tamaño real
+    archivo.stream.seek(0, os.SEEK_END)
+    size = archivo.stream.tell()
+    archivo.stream.seek(0)
+    if size <= 0:
+        raise ValueError("El archivo está vacío.")
+    if size > MAX_ESCUDO_BYTES:
+        raise ValueError("El escudo supera el tamaño máximo de 2 MB.")
+
+    # Validar cabecera de imagen básica
+    head = archivo.stream.read(16)
+    archivo.stream.seek(0)
+    is_png = head.startswith(b"\x89PNG\r\n\x1a\n")
+    is_jpg = head.startswith(b"\xff\xd8\xff")
+    is_webp = head.startswith(b"RIFF") and b"WEBP" in head[:16]
+    if not (is_png or is_jpg or is_webp):
+        raise ValueError("El archivo no parece ser una imagen válida.")
+
+    static_folder = _colegio_static_folder()
+    rel_dir = os.path.join("uploads", "colegios", str(colegio.id))
+    abs_dir = os.path.join(static_folder, rel_dir)
+    os.makedirs(abs_dir, exist_ok=True)
+
+    nuevo_nombre = f"escudo_{uuid.uuid4().hex[:10]}.{ext}"
+    rel_path = os.path.join(rel_dir, nuevo_nombre).replace("\\", "/")
+    abs_path = os.path.join(static_folder, rel_path)
+
+    _eliminar_escudo_archivo(colegio)
+    archivo.save(abs_path)
+    return rel_path
+
+
+@colegio_bp.app_context_processor
+def inject_escudo_colegio():
+    # Disponible en templates base/dashboard sin repetir consultas manuales.
+    if not getattr(current_user, "is_authenticated", False):
+        return {}
+    colegio = getattr(current_user, "colegio", None)
+    if not colegio and getattr(current_user, "colegio_id", None):
+        try:
+            colegio = Colegio.query.get(current_user.colegio_id)
+        except Exception:
+            colegio = None
+    return {
+        "colegio_actual": colegio,
+        "colegio_escudo_url": _escudo_url(colegio) if colegio else None,
+    }
+
+
+@colegio_bp.route('/configuracion/escudo', methods=['GET', 'POST'])
+@login_required
+def configuracion_escudo():
+    if not current_user.es_admin_colegio:
+        abort(403)
+    colegio = Colegio.query.filter_by(id=current_user.colegio_id).first_or_404()
+
+    if request.method == 'POST':
+        accion = (request.form.get('accion') or 'subir').strip().lower()
+        try:
+            if accion == 'quitar':
+                _eliminar_escudo_archivo(colegio)
+                colegio.escudo_path = None
+                db.session.commit()
+                flash('Escudo eliminado correctamente.', 'success')
+                return redirect(url_for('colegio.configuracion_escudo'))
+
+            archivo = request.files.get('escudo')
+            if not archivo or not archivo.filename:
+                flash('Selecciona un archivo de imagen para el escudo.', 'warning')
+                return redirect(url_for('colegio.configuracion_escudo'))
+
+            colegio.escudo_path = _guardar_escudo_archivo(colegio, archivo)
+            db.session.commit()
+            flash('Escudo actualizado correctamente.', 'success')
+            return redirect(url_for('colegio.configuracion_escudo'))
+        except ValueError as e:
+            db.session.rollback()
+            flash(str(e), 'danger')
+        except Exception as e:
+            db.session.rollback()
+            flash(f'No se pudo actualizar el escudo: {str(e)}', 'danger')
+
+    return render_template(
+        'colegio/configuracion_escudo.html',
+        colegio=colegio,
+        escudo_url=_escudo_url(colegio),
+    )
 
 
 # ==========================================================
@@ -1191,7 +1351,12 @@ def configuracion_disciplina():
     from app.models.configuracion_disciplinaria import ConfiguracionDisciplinaria
     config = ConfiguracionDisciplinaria.query.filter_by(colegio_id=current_user.colegio_id).first()
     if not config:
-        config = ConfiguracionDisciplinaria(dias_prescripcion=30, max_tipo2=3, colegio_id=current_user.colegio_id)
+        config = ConfiguracionDisciplinaria(
+            dias_prescripcion=30,
+            max_tipo1=3,
+            max_tipo2=3,
+            colegio_id=current_user.colegio_id
+        )
         db.session.add(config)
         db.session.commit()
     return render_template('colegio/configuracion_disciplina.html', config=config)
@@ -1206,7 +1371,14 @@ def guardar_configuracion_disciplina():
     config = ConfiguracionDisciplinaria.query.filter_by(colegio_id=current_user.colegio_id).first()
     if config:
         config.dias_prescripcion = request.form.get('dias_prescripcion', type=int)
+        config.max_tipo1 = request.form.get('max_tipo1', type=int)
         config.max_tipo2 = request.form.get('max_tipo2', type=int)
+        config.citar_conversion_tipo1_tipo2 = bool(request.form.get('citar_conversion_tipo1_tipo2'))
+        config.citar_tipo2 = bool(request.form.get('citar_tipo2'))
+        config.citar_tipo3 = bool(request.form.get('citar_tipo3'))
+        config.max_llegadas_tarde = request.form.get('max_llegadas_tarde', type=int) or 3
+        config.citar_llegada_tarde_umbral = bool(request.form.get('citar_llegada_tarde_umbral'))
+        config.citar_cada_llegada_tarde = bool(request.form.get('citar_cada_llegada_tarde'))
         db.session.commit()
         flash('Configuración guardada correctamente', 'success')
     return redirect(url_for('colegio.configuracion_disciplina'))
@@ -1228,15 +1400,19 @@ def guardar_configuracion_escalamiento():
     if not current_user.es_admin_colegio:
         abort(403)
     from app.models.configuracion_escalamiento import ConfiguracionEscalamiento
-    config = ConfiguracionEscalamiento.query.filter_by(colegio_id=current_user.colegio_id,
-                                                       tipo_origen=request.form.get('tipo_origen')).first()
+    config = ConfiguracionEscalamiento.query.filter_by(
+        colegio_id=current_user.colegio_id,
+        tipo_origen=request.form.get('tipo_origen')
+    ).order_by(ConfiguracionEscalamiento.id.desc()).first()
     if config:
         config.cantidad = request.form.get('cantidad', type=int)
         config.tipo_destino = request.form.get('tipo_destino')
+        config.generar_citacion = bool(request.form.get('generar_citacion'))
     else:
         config = ConfiguracionEscalamiento(tipo_origen=request.form.get('tipo_origen'),
                                            cantidad=request.form.get('cantidad', type=int),
                                            tipo_destino=request.form.get('tipo_destino'),
+                                           generar_citacion=bool(request.form.get('generar_citacion')),
                                            colegio_id=current_user.colegio_id)
         db.session.add(config)
     db.session.commit()
@@ -1454,25 +1630,898 @@ def observador():
         url_for('secretaria.dashboard') if current_user.rol == 'secretaria' else url_for('colegio.dashboard'))
 
 
+def _resolver_acudiente_citacion(citacion):
+    acudiente = getattr(citacion, 'acudiente', None)
+    if acudiente:
+        return acudiente
+    est = getattr(citacion, 'estudiante', None)
+    if not est:
+        return None
+    if est.acudiente_principal:
+        return est.acudiente_principal
+    rel = EstudianteAcudiente.query.filter_by(estudiante_id=est.id).order_by(EstudianteAcudiente.id.asc()).first()
+    if rel:
+        return Acudiente.query.get(rel.acudiente_id)
+    return None
+
+
+def _nombre_acudiente(acudiente):
+    if not acudiente:
+        return ""
+    nombre = getattr(acudiente, "nombre_completo", None)
+    if nombre:
+        return nombre
+    partes = [getattr(acudiente, "nombre", ""), getattr(acudiente, "apellido", "")]
+    return " ".join([p for p in partes if p]).strip()
+
+
+def _grado_estudiante(estudiante):
+    if not estudiante:
+        return "Sin Grado"
+    grupo_obj = getattr(estudiante, 'grupo_rel', None)
+    if not grupo_obj and getattr(estudiante, 'grupo_id', None):
+        grupo_obj = Grupo.query.get(estudiante.grupo_id)
+    if grupo_obj:
+        partes = [getattr(grupo_obj, 'grado', None), getattr(grupo_obj, 'nombre', None)]
+        return " ".join([p for p in partes if p]).strip() or "Sin Grado"
+    return getattr(estudiante, 'grado', None) or "Sin Grado"
+
+
+def _descripcion_citacion_default(citacion):
+    base = "Se requiere en la institución para atender situación de orden disciplinario presentado por su acudido."
+    novedad = getattr(citacion, 'novedad', None)
+    if not novedad:
+        return base
+    tipo = novedad.tipo_novedad.value if getattr(novedad, 'tipo_novedad', None) else ''
+    gravedad = novedad.gravedad.value if getattr(novedad, 'gravedad', None) else ''
+    fecha = novedad.fecha.strftime('%d/%m/%Y') if getattr(novedad, 'fecha', None) else ''
+    soporte = "Soporte: "
+    partes = [p for p in [tipo, f"({gravedad})" if gravedad else '', f"del {fecha}" if fecha else ''] if p]
+    soporte += " ".join(partes) if partes else f"Novedad #{novedad.id}"
+    informe = (novedad.informe or '').strip().replace('\r', '')
+    if informe:
+        # extraer situación breve si viene en formato del observador
+        marker = "SITUACIÓN:"
+        lower = informe.lower()
+        idx = lower.find(marker.lower())
+        if idx != -1:
+            resto = informe[idx + len(marker):].strip()
+            for corte in ["VERSIÓN DEL ESTUDIANTE:", "VERSION DEL ESTUDIANTE:", "ACCIONES PEDAGÓGICAS:", "ACCIONES:"]:
+                cidx = resto.lower().find(corte.lower())
+                if cidx != -1:
+                    resto = resto[:cidx]
+            informe = resto.strip()
+        informe = " ".join(informe.split())
+        if len(informe) > 280:
+            informe = informe[:277].rstrip() + "..."
+        soporte += f". Situación: {informe}"
+    return base + "\n\n" + soporte
+
+
+
+def _parsear_informe_novedad(informe_texto: str) -> dict:
+    import unicodedata
+    texto_orig = unicodedata.normalize('NFC', (informe_texto or '').replace('\r\n', '\n').replace('\r', '\n'))
+    texto_lower = texto_orig.lower()
+    def buscar(marcador, cortes):
+        i = texto_lower.find(marcador.lower())
+        if i == -1:
+            return ""
+        start = i + len(marcador)
+        endp = len(texto_orig)
+        for c in cortes:
+            j = texto_lower.find(c.lower(), i + 1)
+            if j != -1 and j < endp:
+                endp = j
+        return re.sub(r'\n\s*\n', '\n', texto_orig[start:endp]).strip()
+    cortes = ["CEL:", "ARTÍCULO MANUAL:", "SITUACIÓN:", "VERSIÓN DEL ESTUDIANTE:", "VERSION DEL ESTUDIANTE:", "DESCARGO:", "ACCIONES PEDAGÓGICAS:", "ACCIONES:"]
+    cel = buscar("CEL:", cortes)
+    articulo = buscar("ARTÍCULO MANUAL:", cortes)
+    situacion = buscar("SITUACIÓN:", cortes)
+    version = buscar("VERSIÓN DEL ESTUDIANTE:", cortes) or buscar("VERSION DEL ESTUDIANTE:", cortes) or buscar("DESCARGO:", cortes)
+    acciones = buscar("ACCIONES PEDAGÓGICAS:", cortes) or buscar("ACCIONES:", cortes)
+    if not any([cel, articulo, situacion, version, acciones]) and texto_orig.strip():
+        situacion = texto_orig.strip()
+    return {"cel": cel, "articulo": articulo, "situacion": situacion, "version_estudiante": version, "acciones": acciones}
+
+
+def _reconstruir_informe_novedad(*, cel: str, articulo: str, situacion: str, version_estudiante: str, acciones: str) -> str:
+    return (
+        f"CEL: {cel}\n"
+        f"ARTÍCULO MANUAL: {articulo}\n\n"
+        f"SITUACIÓN:\n{situacion}\n\n"
+        f"VERSIÓN DEL ESTUDIANTE:\n{version_estudiante}\n\n"
+        f"ACCIONES PEDAGÓGICAS:\n{acciones}"
+    ).strip()
+
+
+def _puede_gestionar_novedad(usuario, novedad) -> bool:
+    # Regla estricta: SOLO el autor de la observación puede editar/anular.
+    # Ningún otro rol/usuario (incluido coordinador/admin/superadmin/otro docente) puede gestionarla.
+    if not usuario or not novedad or not novedad.estudiante:
+        return False
+    if novedad.estudiante.colegio_id != getattr(usuario, 'colegio_id', None):
+        return False
+    return novedad.registrada_por == getattr(usuario, 'id', None)
+
+
+def _usuario_nombre(usuario) -> str:
+    if not usuario:
+        return 'Sistema'
+    return getattr(usuario, 'nombre_completo', None) or getattr(usuario, 'nombre', None) or getattr(usuario, 'email', 'Usuario')
+
+def _parse_citacion_form_payload(citacion):
+    raw = (citacion.observaciones or "").strip() if citacion else ""
+    if not raw.startswith("FORMATO_CITACION_JSON:"):
+        return None
+    try:
+        return json.loads(raw.split(":", 1)[1])
+    except Exception:
+        return None
+
+
+def _guardar_citacion_form_payload(citacion, payload):
+    citacion.observaciones = "FORMATO_CITACION_JSON:" + json.dumps(payload, ensure_ascii=False)
+
+
+def _dia_semana_es(dt):
+    dias = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
+    if not dt:
+        return ''
+    try:
+        return dias[dt.weekday()]
+    except Exception:
+        return ''
+
+
+def _limpiar_texto_firma(valor, max_len=120):
+    texto = (valor or '').replace('\r', ' ').replace('\n', ' ').strip()
+    texto = ' '.join(texto.split())
+    if not texto:
+        return ''
+    # Evitar guardar placeholders/genéricos como valor real
+    genericos = {
+        'nombre de quien cita',
+        'nombre quien cita',
+        'firma del acudiente',
+        'firma del estudiante',
+        'firma de quien cita',
+        'firma de quien cita / rectoría-coordinación',
+        'firma de quien cita / rectoria-coordinacion',
+        'rectoría-coordinación',
+        'rectoria-coordinacion',
+    }
+    if texto.strip().lower() in genericos:
+        return ''
+    return texto[:max_len]
+
+
+def _nombre_usuario_persona(usuario):
+    # Nombre limpio de persona (sin usar email/sistema como firma).
+    if not usuario:
+        return ''
+    partes = [
+        getattr(usuario, 'nombre', None),
+        getattr(usuario, 'segundo_nombre', None),
+        getattr(usuario, 'apellido', None),
+        getattr(usuario, 'segundo_apellido', None),
+    ]
+    nombre = ' '.join([str(p).strip() for p in partes if p and str(p).strip()]).strip()
+    if not nombre:
+        # fallback conservador: nombre_completo solo si parece nombre real
+        nombre = str(getattr(usuario, 'nombre_completo', '') or '').strip()
+    nombre = _limpiar_texto_firma(nombre, max_len=120)
+    if not nombre or nombre.lower() in {'sistema', 'usuario'}:
+        return ''
+    # Evitar emails como "firma"
+    if '@' in nombre:
+        return ''
+    return nombre
+
+
+def _nombre_quien_cita(citacion):
+    # 1) Usuario que registró la citación
+    nombre = _nombre_usuario_persona(getattr(citacion, 'registrado_por_usuario', None))
+    if nombre:
+        return nombre
+
+    # 2) Fallback: usuario que registró la novedad origen
+    novedad = getattr(citacion, 'novedad', None)
+    usuario_nov = getattr(novedad, 'usuario_registro', None) if novedad else None
+    nombre = _nombre_usuario_persona(usuario_nov)
+    if nombre:
+        return nombre
+
+    # 3) Último fallback: buscar usuario por registrado_por (si relación no vino cargada)
+    try:
+        reg_id = getattr(citacion, 'registrado_por', None)
+        if reg_id:
+            usuario = Usuario.query.get(reg_id)
+            nombre = _nombre_usuario_persona(usuario)
+            if nombre:
+                return nombre
+    except Exception:
+        pass
+
+    # No inventar; dejar vacío para firma manual.
+    return ''
+
+
+def _parse_fecha_date_raw(value):
+    # Parse fecha (YYYY-MM-DD / DD/MM/YYYY) o datetime-local para compatibilidad.
+    raw = (value or '').strip()
+    if not raw:
+        return None
+    for fmt in ('%Y-%m-%dT%H:%M', '%Y-%m-%dT%H:%M:%S', '%Y-%m-%d', '%d/%m/%Y %H:%M', '%d/%m/%Y'):
+        try:
+            return datetime.strptime(raw, fmt)
+        except Exception:
+            continue
+    return None
+
+
+def _extraer_campos_formato_citacion(form):
+    codigo = (form.get('codigo') or 'GC-PC-F02').strip()
+    fecha_emision_raw = (form.get('fecha_emision') or '').strip()
+    fecha_cita_raw = (form.get('fecha_cita') or '').strip()
+    dia_citacion_fecha_raw = (form.get('dia_citacion_fecha') or '').strip()
+    dia_citacion = (form.get('dia_citacion') or '').strip()
+    estudiante_nombre = _limpiar_texto_firma(form.get('estudiante_nombre'), max_len=180)
+    grado_nombre = _limpiar_texto_firma(form.get('grado_nombre'), max_len=80)
+    acudiente_nombre = _limpiar_texto_firma(form.get('acudiente_nombre'), max_len=180)
+    descripcion = (form.get('descripcion') or '').strip()
+    quien_cita_nombre = _limpiar_texto_firma(form.get('quien_cita_nombre'), max_len=120)
+
+    fecha_emision = fecha_emision_raw
+    try:
+        if fecha_emision_raw:
+            fecha_emision = datetime.strptime(fecha_emision_raw, '%Y-%m-%d').strftime('%d/%m/%Y')
+    except Exception:
+        pass
+    fecha_cita = fecha_cita_raw
+    fecha_cita_dt = None
+    try:
+        if fecha_cita_raw:
+            fecha_cita_dt = datetime.strptime(fecha_cita_raw, '%Y-%m-%dT%H:%M')
+            fecha_cita = fecha_cita_dt.strftime('%d/%m/%Y %H:%M')
+    except Exception:
+        pass
+
+    # Día de citación: prioridad al selector de calendario (type=date)
+    dia_citacion_dt = _parse_fecha_date_raw(dia_citacion_fecha_raw)
+    if dia_citacion_dt:
+        dia_citacion = _dia_semana_es(dia_citacion_dt)
+        if not dia_citacion_fecha_raw or len(dia_citacion_fecha_raw) != 10:
+            dia_citacion_fecha_raw = dia_citacion_dt.strftime('%Y-%m-%d')
+    else:
+        # compatibilidad con valor anterior (texto "Lunes" etc.)
+        if not dia_citacion_fecha_raw and fecha_cita_dt:
+            dia_citacion_fecha_raw = fecha_cita_dt.strftime('%Y-%m-%d')
+            dia_citacion_dt = fecha_cita_dt
+        if not dia_citacion and fecha_cita_dt:
+            dia_citacion = _dia_semana_es(fecha_cita_dt)
+
+    return {
+        "codigo": codigo,
+        "fecha_emision_raw": fecha_emision_raw,
+        "fecha_emision": fecha_emision,
+        "fecha_cita_raw": fecha_cita_raw,
+        "fecha_cita": fecha_cita,
+        "fecha_cita_dt": fecha_cita_dt,
+        "dia_citacion_fecha_raw": dia_citacion_fecha_raw,
+        "dia_citacion": dia_citacion,
+        "dia_citacion_dt": dia_citacion_dt,
+        "estudiante_nombre": estudiante_nombre,
+        "grado_nombre": grado_nombre,
+        "acudiente_nombre": acudiente_nombre,
+        "descripcion": descripcion,
+        "quien_cita_nombre": quien_cita_nombre,
+    }
+
+
+def _docente_relacionado_con_estudiante(docente, estudiante) -> bool:
+    """Vínculo real docente-estudiante: asignación activa en grupo_materias para el grupo del estudiante,
+    o director de grupo (si aplica)."""
+    if not docente or not estudiante:
+        return False
+    grupo_id = getattr(estudiante, 'grupo_id', None)
+    if grupo_id:
+        gm = GrupoMateria.query.filter_by(
+            docente_id=docente.id,
+            grupo_id=grupo_id,
+            activo=True
+        ).first()
+        if gm:
+            return True
+        # fallback: relación por grupo aunque esté inactiva (histórico de asignación real)
+        gm_any = GrupoMateria.query.filter_by(
+            docente_id=docente.id,
+            grupo_id=grupo_id
+        ).first()
+        if gm_any:
+            return True
+    # director de grupo
+    try:
+        from app.models.grupo import Grupo
+        if grupo_id:
+            g = Grupo.query.get(grupo_id)
+            if g and getattr(g, 'director_docente_id', None) == docente.id:
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _docente_puede_ver_citacion(docente, citacion, estudiante) -> bool:
+    """GET formato: docente mismo colegio y con vínculo real al estudiante/citación.
+    Vínculo real: autor citación/novedad, o asignación docente-grupo (grupo_materias) sobre el grupo del estudiante,
+    o docente activo del mismo colegio (relación institucional en el módulo de observador del colegio).
+    """
+    if not citacion or not estudiante:
+        return False
+    if estudiante.colegio_id != getattr(current_user, 'colegio_id', None):
+        return False
+    es_autor = (citacion.registrado_por == current_user.id)
+    es_autor_novedad = bool(getattr(citacion, 'novedad', None) and citacion.novedad.registrada_por == current_user.id)
+    if es_autor or es_autor_novedad:
+        return True
+    if not docente:
+        return False
+    if estudiante.colegio_id != docente.colegio_id:
+        return False
+    # Vínculo real por asignación/grupo
+    if _docente_relacionado_con_estudiante(docente, estudiante):
+        return True
+    # Docente del mismo colegio (acceso de lectura institucional; edición/despacho se bloquea aparte)
+    if docente.colegio_id == estudiante.colegio_id:
+        return True
+    return False
+
+
+def _docente_puede_gestionar_citacion(docente, citacion, estudiante) -> bool:
+    # Solo el docente autor/generador (citación o novedad origen) puede editar/despachar.
+    # Docentes relacionados solo pueden ver.
+    if not citacion or not estudiante:
+        return False
+    if estudiante.colegio_id != getattr(current_user, 'colegio_id', None):
+        return False
+    es_autor = (citacion.registrado_por == current_user.id)
+    es_autor_novedad = bool(getattr(citacion, 'novedad', None) and citacion.novedad.registrada_por == current_user.id)
+    return bool(es_autor or es_autor_novedad)
+
+
+def _contexto_formato_citacion(citacion, layout, pdf_endpoint, volver_url, modo_docente=False, enviar_impresion_endpoint=None, despachar_endpoint=None, solo_lectura=False):
+    estudiante = citacion.estudiante
+    acudiente = _resolver_acudiente_citacion(citacion)
+    payload = _parse_citacion_form_payload(citacion) or {}
+
+    fecha_emision_default = payload.get('fecha_emision_raw') or (citacion.fecha_creacion.date() if citacion.fecha_creacion else datetime.utcnow().date()).strftime('%Y-%m-%d')
+    fecha_cita_dt = citacion.fecha_citacion or datetime.utcnow()
+    fecha_cita_default = payload.get('fecha_cita_raw') or fecha_cita_dt.strftime('%Y-%m-%dT%H:%M')
+
+    dia_citacion_fecha_default = (payload.get('dia_citacion_fecha_raw') or '').strip()
+    dia_citacion_dt = _parse_fecha_date_raw(dia_citacion_fecha_default)
+    if not dia_citacion_dt:
+        # compatibilidad: usar fecha de cita
+        base_dt = None
+        try:
+            base_dt = datetime.strptime(fecha_cita_default, '%Y-%m-%dT%H:%M') if fecha_cita_default else None
+        except Exception:
+            base_dt = citacion.fecha_citacion or fecha_cita_dt
+        if base_dt:
+            dia_citacion_fecha_default = base_dt.strftime('%Y-%m-%dT%H:%M')
+            dia_citacion_dt = base_dt
+    else:
+        # normalizar al formato datetime-local cuando venga con hora
+        try:
+            dia_citacion_fecha_default = dia_citacion_dt.strftime('%Y-%m-%dT%H:%M')
+        except Exception:
+            pass
+
+    dia_citacion_texto_default = (payload.get('dia_citacion') or '').strip() or _dia_semana_es(dia_citacion_dt or citacion.fecha_citacion or fecha_cita_dt)
+    acudiente_nombre_default = _limpiar_texto_firma(payload.get('acudiente_nombre')) or _limpiar_texto_firma(_nombre_acudiente(acudiente))
+    estudiante_nombre_default = _limpiar_texto_firma(payload.get('estudiante_nombre')) or _limpiar_texto_firma(
+        f"{estudiante.apellido}, {estudiante.nombre} {getattr(estudiante,'segundo_nombre','') or ''}".strip() if estudiante else ""
+    )
+    # No arrastrar texto residual viejo en firmas: solo nombre limpio o autor de la citación.
+    quien_cita_default = _limpiar_texto_firma(payload.get('quien_cita_nombre')) or _nombre_quien_cita(citacion)
+
+    return {
+        "citacion": citacion,
+        "colegio": estudiante.colegio if estudiante else None,
+        "layout": layout,
+        "pdf_endpoint": pdf_endpoint,
+        "volver_url": volver_url,
+        "codigo_default": payload.get('codigo') or "GC-PC-F02",
+        "fecha_emision_default": fecha_emision_default,
+        "fecha_cita_default": fecha_cita_default,
+        "dia_citacion_default": dia_citacion_texto_default,
+        "dia_citacion_fecha_default": dia_citacion_fecha_default,
+        "dia_citacion_texto_default": dia_citacion_texto_default,
+        "estudiante_nombre": estudiante_nombre_default,
+        "grado_nombre": payload.get('grado_nombre') or _grado_estudiante(estudiante),
+        "acudiente_nombre": acudiente_nombre_default,
+        "descripcion_default": payload.get('descripcion') or _descripcion_citacion_default(citacion),
+        "quien_cita_nombre_default": quien_cita_default,
+        "firma_acudiente_nombre": acudiente_nombre_default,
+        "firma_estudiante_nombre": estudiante_nombre_default,
+        "firma_quien_cita_nombre": quien_cita_default,
+        "modo_docente": modo_docente,
+        "enviar_impresion_endpoint": enviar_impresion_endpoint,
+        "despachar_endpoint": despachar_endpoint,
+        "solo_lectura": solo_lectura,
+    }
+
+
 @colegio_bp.route("/citaciones")
 @login_required
 def citaciones():
-    flash("El módulo de Citaciones está en construcción.", "info")
-    return redirect(
-        url_for('secretaria.dashboard') if current_user.rol == 'secretaria' else url_for('colegio.dashboard'))
+    if current_user.rol not in ['admin_colegio', 'superadmin', 'coordinador', 'secretaria']:
+        abort(403)
+    consulta = CitacionAcudiente.query.options(
+        joinedload(CitacionAcudiente.estudiante).joinedload(Estudiante.grupo_rel),
+        joinedload(CitacionAcudiente.acudiente)
+    ).join(Estudiante, CitacionAcudiente.estudiante_id == Estudiante.id).filter(
+        Estudiante.colegio_id == current_user.colegio_id
+    )
+    sede_id = session.get('sede_actual_id')
+    if sede_id and current_user.rol == 'coordinador':
+        consulta = consulta.filter(Estudiante.sede_id == sede_id)
+    citaciones = consulta.order_by(CitacionAcudiente.fecha_creacion.desc().nullslast(), CitacionAcudiente.id.desc()).all()
+
+    agrupadas = {}
+    for c in citaciones:
+        est = c.estudiante
+        est_id = est.id if est else f"sin-{c.id}"
+        if est_id not in agrupadas:
+            grupo_obj = getattr(est, 'grupo_rel', None) if est else None
+            grado = f"{grupo_obj.grado}{grupo_obj.nombre}" if grupo_obj else (getattr(est, 'grado', None) or 'Sin grado')
+            sede_nombre = est.sede.nombre if est and getattr(est, 'sede', None) else ''
+            agrupadas[est_id] = {
+                'estudiante': est,
+                'grado': grado,
+                'sede': sede_nombre,
+                'citaciones': [],
+                'pendientes': 0,
+            }
+        agrupadas[est_id]['citaciones'].append(c)
+        if (c.estado or 'PENDIENTE').upper() == 'PENDIENTE':
+            agrupadas[est_id]['pendientes'] += 1
+
+    lista_agrupada = list(agrupadas.values())
+    if current_user.rol == 'coordinador':
+        layout = "coordinador/coordinador_base.html"
+    elif current_user.rol == 'secretaria':
+        layout = "secretaria/secretaria_base.html"
+    else:
+        layout = "colegio/colegio_base.html"
+    return render_template(
+        "citaciones/lista_citaciones.html",
+        citaciones_agrupadas=lista_agrupada,
+        total_citaciones=len(citaciones),
+        layout=layout
+    )
 
 
-@colegio_bp.route("/convivencia")
+@colegio_bp.route("/citaciones/<int:citacion_id>/formato")
 @login_required
-def convivencia():
-    if current_user.rol not in ['admin_colegio', 'superadmin']:
+def formato_citacion(citacion_id):
+    if current_user.rol not in ['admin_colegio', 'superadmin', 'coordinador', 'secretaria', 'docente']:
+        abort(403)
+    citacion = CitacionAcudiente.query.get_or_404(citacion_id)
+    estudiante = citacion.estudiante
+    if not estudiante or estudiante.colegio_id != current_user.colegio_id:
+        abort(403)
+    sede_id = session.get('sede_actual_id')
+    if sede_id and current_user.rol == 'coordinador' and estudiante.sede_id != sede_id:
         abort(403)
 
-    novedades_raw = Novedad.query.options(
+    # Docente: puede VER si es del mismo colegio y está relacionado con el estudiante
+    # (autor de citación/novedad o docente del grupo activo del estudiante). Solo autor puede editar/despachar.
+    if current_user.rol == 'docente':
+        docente = Docente.query.filter_by(usuario_id=current_user.id).first()
+        if not docente or not _docente_puede_ver_citacion(docente, citacion, estudiante):
+            abort(403)
+        puede_gestionar = _docente_puede_gestionar_citacion(docente, citacion, estudiante)
+        layout = "docentes/docente_base.html"
+        volver_url = url_for('docente.citaciones')
+        ctx = _contexto_formato_citacion(
+            citacion,
+            layout,
+            'colegio.citacion_pdf',
+            volver_url,
+            modo_docente=True,
+            enviar_impresion_endpoint='colegio.enviar_citacion_impresion' if puede_gestionar else None,
+            despachar_endpoint='colegio.enviar_citacion_impresion' if puede_gestionar else None,
+            solo_lectura=not puede_gestionar,
+        )
+        ctx['docente'] = docente
+        ctx['puede_gestionar_citacion'] = puede_gestionar
+        return render_template("citaciones/formato_citacion.html", **ctx)
+
+    if current_user.rol == 'coordinador':
+        layout = "coordinador/coordinador_base.html"
+        volver_url = url_for('colegio.citaciones')
+    elif current_user.rol == 'secretaria':
+        layout = "secretaria/secretaria_base.html"
+        volver_url = url_for('colegio.citaciones')
+    else:
+        layout = "colegio/colegio_base.html"
+        volver_url = url_for('colegio.citaciones')
+    ctx = _contexto_formato_citacion(
+        citacion,
+        layout,
+        'colegio.citacion_pdf',
+        volver_url,
+        modo_docente=False,
+        enviar_impresion_endpoint='colegio.enviar_citacion_impresion',
+        despachar_endpoint='colegio.enviar_citacion_impresion',
+    )
+    return render_template("citaciones/formato_citacion.html", **ctx)
+
+
+def _crear_alerta_impresion_citacion(citacion, estudiante):
+    existente = Alerta.query.filter(
+        Alerta.estudiante_id == estudiante.id,
+        Alerta.tipo == 'IMPRESION_CITACION',
+        Alerta.atendida == False,
+        Alerta.descripcion.ilike(f"%ID_CITACION:{citacion.id}%")
+    ).first()
+    if existente:
+        return existente, False
+
+    descripcion_alerta = (
+        f"ID_CITACION:{citacion.id} | "
+        f"Imprimir citación de: {estudiante.apellido}, {estudiante.nombre} | "
+        f"Fecha cita: {citacion.fecha_citacion.strftime('%d/%m/%Y %H:%M') if citacion.fecha_citacion else 'Sin fecha'} | "
+        f"Origen: {citacion.tipo_origen or 'MANUAL'}"
+    )
+    alerta = Alerta(
+        estudiante_id=estudiante.id,
+        tipo="IMPRESION_CITACION",
+        descripcion=descripcion_alerta,
+        activa=True,
+        atendida=False
+    )
+    db.session.add(alerta)
+    return alerta, True
+
+
+def _aplicar_payload_citacion_desde_form(citacion, form):
+    campos = _extraer_campos_formato_citacion(form)
+    if campos.get("fecha_cita_dt"):
+        citacion.fecha_citacion = campos["fecha_cita_dt"]
+    # Guardar siempre payload editable (incluye día y firma de quien cita) sin cambiar esquema.
+    _guardar_citacion_form_payload(citacion, {
+        "codigo": campos["codigo"],
+        "fecha_emision_raw": campos["fecha_emision_raw"],
+        "fecha_cita_raw": campos["fecha_cita_raw"],
+        "dia_citacion_fecha_raw": campos.get("dia_citacion_fecha_raw", ""),
+        "dia_citacion": campos.get("dia_citacion", ""),
+        "estudiante_nombre": campos["estudiante_nombre"],
+        "grado_nombre": campos["grado_nombre"],
+        "acudiente_nombre": campos["acudiente_nombre"],
+        "descripcion": campos["descripcion"],
+        "quien_cita_nombre": campos.get("quien_cita_nombre", ""),
+    })
+    return campos
+
+
+@colegio_bp.route("/citaciones/<int:citacion_id>/enviar-impresion", methods=["POST"])
+@login_required
+def enviar_citacion_impresion(citacion_id):
+    if current_user.rol not in ['admin_colegio', 'superadmin', 'coordinador', 'secretaria', 'docente']:
+        abort(403)
+    citacion = CitacionAcudiente.query.get_or_404(citacion_id)
+    estudiante = citacion.estudiante
+    if not estudiante or estudiante.colegio_id != current_user.colegio_id:
+        abort(403)
+
+    sede_id = session.get('sede_actual_id')
+    if current_user.rol == 'coordinador' and sede_id and estudiante.sede_id != sede_id:
+        abort(403)
+    if current_user.rol == 'docente':
+        docente = Docente.query.filter_by(usuario_id=current_user.id).first()
+        # Solo el docente autor/generador puede guardar/despachar/enviar correo.
+        if not _docente_puede_gestionar_citacion(docente, citacion, estudiante):
+            abort(403)
+
+    campos = _aplicar_payload_citacion_desde_form(citacion, request.form)
+
+    # Evitar redespacho conflictivo de impresión
+    _, creada = _crear_alerta_impresion_citacion(citacion, estudiante)
+
+    # Marcar como despachada/revisada (sin notificar prematuramente antes de esta acción)
+    estado_prev = (citacion.estado or '').upper()
+    if not citacion.fecha_notificacion:
+        citacion.fecha_notificacion = None  # mantiene trazabilidad real de notificación
+    if estado_prev in ('BORRADOR', 'PENDIENTE', '', 'PENDIENTE_ENVIO'):
+        citacion.estado = 'DESPACHADA'
+
+    db.session.commit()  # commit despacho/edición/alerta antes de intentar correo
+
+    # Envío de correo al acudiente (no rompe el despacho si falla/no hay correo)
+    acudiente = _resolver_acudiente_citacion(citacion)
+    payload = _parse_citacion_form_payload(citacion) or {}
+    # asegurar campos legibles
+    if not payload.get('fecha_cita'):
+        payload['fecha_cita'] = campos.get('fecha_cita') or (citacion.fecha_citacion.strftime('%d/%m/%Y %H:%M') if citacion.fecha_citacion else '')
+    if not payload.get('fecha_emision'):
+        payload['fecha_emision'] = campos.get('fecha_emision')
+    if not payload.get('dia_citacion'):
+        payload['dia_citacion'] = campos.get('dia_citacion') or _dia_semana_es(citacion.fecha_citacion)
+    # Limpiar placeholder/texto residual y resolver nombre real de quien cita
+    payload['quien_cita_nombre'] = _limpiar_texto_firma(payload.get('quien_cita_nombre'), max_len=120) or _limpiar_texto_firma(campos.get('quien_cita_nombre'), max_len=120) or _nombre_quien_cita(citacion)
+    payload['acudiente_nombre'] = _limpiar_texto_firma(payload.get('acudiente_nombre'), max_len=180) or _limpiar_texto_firma(campos.get('acudiente_nombre'), max_len=180)
+    payload['estudiante_nombre'] = _limpiar_texto_firma(payload.get('estudiante_nombre'), max_len=180) or _limpiar_texto_firma(campos.get('estudiante_nombre'), max_len=180)
+    resultado_correo = None
+    try:
+        resultado_correo = enviar_citacion_por_correo(
+            citacion=citacion,
+            colegio=estudiante.colegio,
+            estudiante=estudiante,
+            acudiente=acudiente,
+            payload=payload,
+        )
+        # actualizar estado según resultado (send_notification ya registró NotificationLog)
+        if resultado_correo.get('success'):
+            citacion.estado = 'NOTIFICADA'
+            citacion.fecha_notificacion = datetime.utcnow()
+            db.session.commit()
+        elif resultado_correo.get('skipped'):
+            # sin correo: mantener DESPACHADA (no entra al worker)
+            db.session.commit()
+        else:
+            # fallo de envío: dejar DESPACHADA para no reintento automático ciego por worker
+            db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        resultado_correo = {'success': False, 'error': str(e)}
+
+    if creada:
+        flash("✅ Citación guardada y enviada a impresión.", "success")
+    else:
+        flash("✅ Citación guardada. Ya existía una solicitud de impresión pendiente.", "info")
+
+    if resultado_correo:
+        if resultado_correo.get('success'):
+            flash(f"📧 Correo enviado al acudiente ({resultado_correo.get('email')}).", "success")
+        elif resultado_correo.get('skipped') or resultado_correo.get('dev_mode'):
+            msg = resultado_correo.get('error') or 'sin correo/configuración de envío'
+            flash(f"⚠️ Citación despachada. No se envió email: {msg}.", "warning")
+        else:
+            flash(f"⚠️ Citación despachada, pero falló el envío de correo: {resultado_correo.get('error','error desconocido')}", "warning")
+
+    if current_user.rol == 'docente':
+        return redirect(url_for('docente.citaciones'))
+    return redirect(url_for('colegio.citaciones'))
+
+
+@colegio_bp.route("/citaciones/<int:citacion_id>/pdf", methods=["GET", "POST"])
+@login_required
+def citacion_pdf(citacion_id):
+    if current_user.rol not in ['admin_colegio', 'superadmin', 'coordinador', 'secretaria', 'docente']:
+        abort(403)
+    citacion = CitacionAcudiente.query.get_or_404(citacion_id)
+    estudiante = citacion.estudiante
+    if not estudiante or estudiante.colegio_id != current_user.colegio_id:
+        abort(403)
+    sede_id = session.get('sede_actual_id')
+    if sede_id and current_user.rol == 'coordinador' and estudiante.sede_id != sede_id:
+        abort(403)
+    if current_user.rol == 'docente':
+        docente = Docente.query.filter_by(usuario_id=current_user.id).first()
+        # Docente relacionado puede ver/abrir PDF solo si pertenece al mismo colegio y tiene relación.
+        if not (_docente_puede_gestionar_citacion(docente, citacion, estudiante) or _docente_puede_ver_citacion(docente, citacion, estudiante) or (docente and estudiante.colegio_id == current_user.colegio_id)):
+            abort(403)
+
+    payload = _parse_citacion_form_payload(citacion) or {}
+    if request.method == "POST":
+        campos = _extraer_campos_formato_citacion(request.form)
+        codigo = campos["codigo"]
+        fecha_emision = campos["fecha_emision"]
+        fecha_cita = campos["fecha_cita"]
+        dia_citacion_dt = campos.get('dia_citacion_dt') or campos.get('fecha_cita_dt') or citacion.fecha_citacion
+        dia_citacion = campos.get("dia_citacion") or _dia_semana_es(dia_citacion_dt)
+        estudiante_nombre = campos["estudiante_nombre"]
+        grado_nombre = campos["grado_nombre"]
+        acudiente_nombre = campos["acudiente_nombre"]
+        descripcion = campos["descripcion"]
+        quien_cita_nombre = campos.get("quien_cita_nombre") or _nombre_quien_cita(citacion)
+    else:
+        codigo = payload.get('codigo') or 'GC-PC-F02'
+        fecha_emision = payload.get('fecha_emision_raw') or (citacion.fecha_creacion.date().strftime('%Y-%m-%d') if citacion.fecha_creacion else '')
+        try:
+            if fecha_emision and len(fecha_emision) == 10:
+                fecha_emision = datetime.strptime(fecha_emision, '%Y-%m-%d').strftime('%d/%m/%Y')
+        except Exception:
+            pass
+        fecha_cita_raw = payload.get('fecha_cita_raw') or (citacion.fecha_citacion.strftime('%Y-%m-%dT%H:%M') if citacion.fecha_citacion else '')
+        fecha_cita = fecha_cita_raw
+        fecha_cita_dt = None
+        try:
+            if fecha_cita_raw and 'T' in fecha_cita_raw:
+                fecha_cita_dt = datetime.strptime(fecha_cita_raw, '%Y-%m-%dT%H:%M')
+                fecha_cita = fecha_cita_dt.strftime('%d/%m/%Y %H:%M')
+        except Exception:
+            pass
+        dia_citacion_dt = _parse_fecha_date_raw(payload.get('dia_citacion_fecha_raw')) or fecha_cita_dt or citacion.fecha_citacion
+        dia_citacion = payload.get('dia_citacion') or _dia_semana_es(dia_citacion_dt)
+        estudiante_nombre = _limpiar_texto_firma(payload.get('estudiante_nombre'), max_len=180) or (f"{estudiante.apellido}, {estudiante.nombre} {getattr(estudiante,'segundo_nombre','') or ''}".strip() if estudiante else "")
+        grado_nombre = _limpiar_texto_firma(payload.get('grado_nombre'), max_len=80) or _grado_estudiante(estudiante)
+        acudiente_nombre = _limpiar_texto_firma(payload.get('acudiente_nombre'), max_len=180) or _nombre_acudiente(_resolver_acudiente_citacion(citacion))
+        descripcion = payload.get('descripcion') or _descripcion_citacion_default(citacion)
+        quien_cita_nombre = _limpiar_texto_firma(payload.get('quien_cita_nombre'), max_len=120) or _nombre_quien_cita(citacion)
+
+    escudo_pdf_src = None
+    colegio = estudiante.colegio
+    if colegio and getattr(colegio, 'escudo_path', None):
+        abs_p = _escudo_abs_path(colegio.escudo_path)
+        if abs_p and os.path.exists(abs_p):
+            from pathlib import Path
+            escudo_pdf_src = Path(abs_p).as_uri()
+
+    dia_citacion_fecha = ''
+    try:
+        if dia_citacion_dt:
+            # Mostrar hora cuando existe (campo datetime-local); si es solo fecha, se verá 00:00 solo si venía así.
+            if dia_citacion_dt.hour == 0 and dia_citacion_dt.minute == 0 and not (campos.get('dia_citacion_fecha_raw') if request.method == 'POST' else payload.get('dia_citacion_fecha_raw')):
+                dia_citacion_fecha = dia_citacion_dt.strftime('%d/%m/%Y')
+            else:
+                # si el valor guardado era solo fecha (YYYY-MM-DD), no inventar hora
+                raw_dia = (campos.get('dia_citacion_fecha_raw') if request.method == 'POST' else payload.get('dia_citacion_fecha_raw')) or ''
+                if len(raw_dia) == 10:
+                    dia_citacion_fecha = dia_citacion_dt.strftime('%d/%m/%Y')
+                else:
+                    dia_citacion_fecha = dia_citacion_dt.strftime('%d/%m/%Y %H:%M')
+    except Exception:
+        dia_citacion_fecha = ''
+
+    html_content = render_template(
+        "pdf/citacion_pdf.html",
+        colegio=colegio,
+        codigo=codigo,
+        fecha_emision=fecha_emision,
+        fecha_cita=fecha_cita,
+        dia_citacion=dia_citacion,
+        dia_citacion_fecha=dia_citacion_fecha,
+        estudiante_nombre=estudiante_nombre,
+        grado_nombre=grado_nombre,
+        acudiente_nombre=acudiente_nombre,
+        descripcion=descripcion,
+        firma_acudiente_nombre=_limpiar_texto_firma(acudiente_nombre, max_len=180),
+        firma_estudiante_nombre=_limpiar_texto_firma(estudiante_nombre, max_len=180),
+        firma_quien_cita_nombre=_limpiar_texto_firma(quien_cita_nombre, max_len=120),
+        escudo_pdf_src=escudo_pdf_src,
+    )
+    pdf = HTML(string=html_content, base_url=request.url_root).write_pdf()
+    response = make_response(pdf)
+    response.headers['Content-Type'] = 'application/pdf'
+    response.headers['Content-Disposition'] = f'inline; filename=citacion_{citacion.id}.pdf'
+    return response
+
+
+@colegio_bp.route("/convivencia", methods=["GET", "POST"])
+@login_required
+def convivencia():
+    if current_user.rol not in ['admin_colegio', 'superadmin', 'coordinador']:
+        abort(403)
+
+    es_coordinador = current_user.rol == 'coordinador'
+    sede_id = session.get('sede_actual_id') if es_coordinador else None
+
+    if request.method == "POST":
+        if not es_coordinador:
+            abort(403)
+        try:
+            from app.models.novedad import TipoGravedad, TipoNovedad
+            estudiante_id = request.form.get("estudiante_id", type=int)
+            tipo_novedad_str = request.form.get("tipo_novedad")
+            gravedad_str = request.form.get("gravedad")
+            articulo_manual = request.form.get("articulo_manual", "").strip()
+            cel = request.form.get("cel", "").strip()
+            informe = request.form.get("informe", "").strip()
+            version_estudiante = request.form.get("version_estudiante", "").strip()
+            acciones = request.form.get("acciones_pedagogicas", "").strip()
+            fecha_form = request.form.get("fecha_observacion")
+            fecha_obj = datetime.strptime(fecha_form, '%Y-%m-%d').date() if fecha_form else datetime.now().date()
+
+            if not estudiante_id or not tipo_novedad_str or not gravedad_str or not informe:
+                flash("Faltan campos obligatorios.", "danger")
+                return redirect(url_for("colegio.convivencia"))
+
+            filtros_estudiante = {
+                "id": estudiante_id,
+                "colegio_id": current_user.colegio_id,
+                "activo": True,
+            }
+            if sede_id:
+                filtros_estudiante["sede_id"] = sede_id
+            estudiante_ref = Estudiante.query.filter_by(**filtros_estudiante).first_or_404()
+
+            informe_completo = f"CEL: {cel}\nARTÍCULO MANUAL: {articulo_manual}\n\nSITUACIÓN:\n{informe}\n\nVERSIÓN DEL ESTUDIANTE:\n{version_estudiante}\n\nACCIONES PEDAGÓGICAS:\n{acciones}"
+
+            # Guardia anti doble-clic/POST duplicado: misma novedad ya registrada por el mismo usuario.
+            duplicada = Novedad.query.filter_by(
+                estudiante_id=estudiante_ref.id,
+                tipo_novedad=TipoNovedad[tipo_novedad_str],
+                gravedad=TipoGravedad[gravedad_str],
+                informe=informe_completo,
+                fecha=fecha_obj,
+                registrada_por=current_user.id,
+            ).order_by(Novedad.id.desc()).first()
+            if duplicada:
+                cit_existente = CitacionAcudiente.query.filter_by(novedad_id=duplicada.id).order_by(CitacionAcudiente.id.desc()).first()
+                if cit_existente:
+                    flash("⚠️ Esta observación ya fue registrada. Se abrió la citación existente para revisión.", "warning")
+                    return redirect(url_for("colegio.formato_citacion", citacion_id=cit_existente.id))
+                flash("⚠️ Esta observación ya fue registrada (posible doble clic). No se duplicó.", "warning")
+                return redirect(url_for("colegio.convivencia"))
+
+            nueva_novedad = Novedad(
+                estudiante_id=estudiante_ref.id,
+                tipo_novedad=TipoNovedad[tipo_novedad_str],
+                gravedad=TipoGravedad[gravedad_str],
+                informe=informe_completo,
+                fecha=fecha_obj,
+                registrada_por=current_user.id
+            )
+            db.session.add(nueva_novedad)
+            db.session.flush()
+
+            if gravedad_str == 'TIPO_3':
+                alerta_existente = Alerta.query.filter_by(estudiante_id=estudiante_ref.id, activa=True).first()
+                if not alerta_existente:
+                    db.session.add(Alerta(
+                        estudiante_id=estudiante_ref.id,
+                        tipo="CONVIVENCIAL",
+                        descripcion=f"Alerta generada por falta Tipo 3: {informe[:100]}...",
+                        activa=True,
+                        atendida=False,
+                        atendida_por=current_user.id
+                    ))
+                else:
+                    alerta_existente.atendida_por = current_user.id
+
+            if gravedad_str in ['TIPO_1', 'TIPO_2', 'TIPO_3']:
+                descripcion_alerta = (
+                    f"ID_NOVEDAD:{nueva_novedad.id} | "
+                    f"Imprimir observador de: {estudiante_ref.apellido}, {estudiante_ref.nombre} | "
+                    f"Fecha: {fecha_obj.strftime('%d/%m/%Y')} | "
+                    f"Gravedad: {gravedad_str}"
+                )
+                db.session.add(Alerta(
+                    estudiante_id=estudiante_ref.id,
+                    tipo="IMPRESION_OBSERVADOR",
+                    descripcion=descripcion_alerta,
+                    activa=True,
+                    atendida=False
+                ))
+
+            # ✅ Citación automática + alerta al superior inmediato (configurable)
+            from app.services.convivencia_service import procesar_convivencia_por_novedad
+            resumen_cit = procesar_convivencia_por_novedad(novedad=nueva_novedad, actor=current_user)
+
+            db.session.commit()
+            if resumen_cit.get("citacion_ids"):
+                citacion_id = resumen_cit["citacion_ids"][0]
+                flash("✅ Observación registrada. Se generó una citación: revísala/edítala antes de despachar.", "warning")
+                return redirect(url_for("colegio.formato_citacion", citacion_id=citacion_id))
+            flash("✅ Observación registrada exitosamente.", "success")
+            return redirect(url_for("colegio.convivencia"))
+        except Exception as e:
+            db.session.rollback()
+            flash(f"Error al registrar novedad: {str(e)}", "danger")
+            return redirect(url_for("colegio.convivencia"))
+
+    consulta_novedades = Novedad.query.options(
         joinedload(Novedad.estudiante).joinedload(Estudiante.grupo_rel)
     ).join(Estudiante).filter(
         Estudiante.colegio_id == current_user.colegio_id
-    ).order_by(Novedad.fecha.desc(), Novedad.id.desc()).all()
+    )
+    if sede_id:
+        consulta_novedades = consulta_novedades.filter(Estudiante.sede_id == sede_id)
+    novedades_raw = consulta_novedades.order_by(Novedad.fecha.desc(), Novedad.id.desc()).all()
 
     novedades_agrupadas = {}
     for nov in novedades_raw:
@@ -1484,14 +2533,17 @@ def convivencia():
             }
         novedades_agrupadas[est_id]['novedades'].append(nov)
 
-    alertas_activas = Alerta.query.options(
+    consulta_alertas = Alerta.query.options(
         joinedload(Alerta.estudiante).joinedload(Estudiante.grupo_rel),
         joinedload(Alerta.usuario_atencion)
     ).join(Estudiante).filter(
         Estudiante.colegio_id == current_user.colegio_id,
         Alerta.activa == True,
         Alerta.tipo != 'IMPRESION_OBSERVADOR'
-    ).order_by(Alerta.fecha_creacion.desc()).all()
+    )
+    if sede_id:
+        consulta_alertas = consulta_alertas.filter(Estudiante.sede_id == sede_id)
+    alertas_activas = consulta_alertas.order_by(Alerta.fecha_creacion.desc()).all()
 
     estudiantes_filtro_map = {}
     for item in novedades_agrupadas.values():
@@ -1529,6 +2581,28 @@ def convivencia():
             }
     grupos_filtro = sorted(grupos_filtro_map.values(), key=lambda x: str(x['nombre']).lower())
 
+    # Datos para registro (coordinador) - mismo alcance colegio/sede
+    estudiantes_registro = []
+    tipos_novedad = []
+    tipos_gravedad = []
+    if es_coordinador:
+        from app.models.novedad import TipoGravedad, TipoNovedad
+        consulta_est_reg = Estudiante.query.filter_by(colegio_id=current_user.colegio_id, activo=True)
+        if sede_id:
+            consulta_est_reg = consulta_est_reg.filter_by(sede_id=sede_id)
+        estudiantes_registro = consulta_est_reg.order_by(Estudiante.apellido, Estudiante.nombre).all()
+        for e in estudiantes_registro:
+            grupo_obj = getattr(e, 'grupo_rel', None)
+            if not grupo_obj and getattr(e, 'grupo_id', None):
+                grupo_obj = Grupo.query.get(e.grupo_id)
+            if grupo_obj:
+                e.nombre_grupo_display = f"{grupo_obj.grado}{grupo_obj.nombre}".strip()
+            else:
+                e.nombre_grupo_display = e.grado or "Sin Grado"
+        tipos_novedad = [t.value for t in TipoNovedad]
+        tipos_gravedad = [g.value for g in TipoGravedad]
+
+    layout = "coordinador/coordinador_base.html" if es_coordinador else "colegio/colegio_base.html"
     return render_template(
         "colegio/convivencia.html",
         novedades_agrupadas=list(novedades_agrupadas.values()),
@@ -1536,18 +2610,232 @@ def convivencia():
         estudiantes_filtro=estudiantes_filtro,
         grupos_filtro=grupos_filtro,
         total_novedades=len(novedades_raw),
-        total_alertas=len(alertas_activas)
+        total_alertas=len(alertas_activas),
+        layout=layout,
+        puede_registrar_observacion=es_coordinador,
+        puede_resolver_alertas=True,
+        resolver_endpoint='colegio.resolver_alerta_convivencia',
+        pdf_endpoint='docente.observador_pdf',
+        registro_endpoint='colegio.convivencia',
+        estudiantes_registro=estudiantes_registro,
+        tipos_novedad=tipos_novedad,
+        tipos_gravedad=tipos_gravedad,
+        datetime=datetime,
     )
+
+
+@colegio_bp.route('/novedades/<int:novedad_id>/editar', methods=['GET', 'POST'])
+@login_required
+def editar_novedad(novedad_id):
+    novedad = Novedad.query.options(joinedload(Novedad.estudiante)).get_or_404(novedad_id)
+    if not _puede_gestionar_novedad(current_user, novedad):
+        abort(403)
+    if getattr(novedad, 'anulada', False):
+        flash('Esta observación está anulada y no puede editarse.', 'warning')
+        return redirect(request.referrer or url_for('colegio.convivencia'))
+
+    from app.models.novedad import TipoGravedad, TipoNovedad
+    from app.services.auditoria_service import registrar_cambios_historial
+
+    rol = current_user.rol
+    es_docente = rol == 'docente'
+    layout = "docentes/docente_base.html" if es_docente else ("coordinador/coordinador_base.html" if rol == 'coordinador' else "colegio/colegio_base.html")
+    volver_url = url_for('docente.observador') if es_docente else url_for('colegio.convivencia')
+
+    # estudiantes disponibles (mismo alcance)
+    consulta_est = Estudiante.query.filter_by(colegio_id=current_user.colegio_id, activo=True)
+    sede_id = session.get('sede_actual_id')
+    if rol == 'coordinador' and sede_id:
+        consulta_est = consulta_est.filter_by(sede_id=sede_id)
+    if es_docente:
+        docente = Docente.query.filter_by(usuario_id=current_user.id).first()
+        if not docente:
+            abort(403)
+        mis_grupos = [gm.grupo_id for gm in GrupoMateria.query.filter_by(docente_id=docente.id, activo=True).all()]
+        consulta_est = consulta_est.filter(Estudiante.grupo_id.in_(mis_grupos)) if mis_grupos else consulta_est.filter(False)
+    estudiantes = consulta_est.order_by(Estudiante.apellido, Estudiante.nombre).all()
+    for e in estudiantes:
+        grupo_obj = getattr(e, 'grupo_rel', None)
+        if not grupo_obj and getattr(e, 'grupo_id', None):
+            grupo_obj = Grupo.query.get(e.grupo_id)
+        e.nombre_grupo_display = f"{grupo_obj.grado}{grupo_obj.nombre}".strip() if grupo_obj else (e.grado or 'Sin Grado')
+
+    campos = _parsear_informe_novedad(novedad.informe or '')
+
+    if request.method == 'POST':
+        estudiante_id = request.form.get('estudiante_id', type=int)
+        tipo_novedad_str = request.form.get('tipo_novedad')
+        gravedad_str = request.form.get('gravedad')
+        cel = request.form.get('cel', '').strip()
+        articulo = request.form.get('articulo_manual', '').strip()
+        situacion = request.form.get('informe', '').strip()
+        version_estudiante = request.form.get('version_estudiante', '').strip()
+        acciones = request.form.get('acciones_pedagogicas', '').strip()
+        fecha_form = request.form.get('fecha_observacion')
+        confirmar_critico = request.form.get('confirmar_cambio_critico') == '1'
+
+        if not estudiante_id or not tipo_novedad_str or not gravedad_str or not situacion or not fecha_form:
+            flash('Faltan campos obligatorios.', 'danger')
+            return redirect(url_for('colegio.editar_novedad', novedad_id=novedad.id))
+
+        est = Estudiante.query.filter_by(id=estudiante_id, colegio_id=current_user.colegio_id, activo=True).first()
+        if not est:
+            flash('Estudiante inválido.', 'danger')
+            return redirect(url_for('colegio.editar_novedad', novedad_id=novedad.id))
+        if rol == 'coordinador' and sede_id and est.sede_id != sede_id:
+            abort(403)
+        if es_docente:
+            ids = {e.id for e in estudiantes}
+            if est.id not in ids:
+                abort(403)
+
+        try:
+            fecha_obj = datetime.strptime(fecha_form, '%Y-%m-%d').date()
+        except Exception:
+            flash('Fecha inválida.', 'danger')
+            return redirect(url_for('colegio.editar_novedad', novedad_id=novedad.id))
+
+        # Resolver enums aceptando name o value (el form usa name; ser tolerante)
+        tipo_enum = None
+        for t in TipoNovedad:
+            if tipo_novedad_str in (t.name, t.value):
+                tipo_enum = t
+                break
+        gravedad_enum = None
+        for g in TipoGravedad:
+            if gravedad_str in (g.name, g.value):
+                gravedad_enum = g
+                break
+        if not tipo_enum or not gravedad_enum:
+            flash('Tipo o gravedad inválidos.', 'danger')
+            return redirect(url_for('colegio.editar_novedad', novedad_id=novedad.id))
+
+        cambios_criticos = []
+        if estudiante_id != novedad.estudiante_id:
+            cambios_criticos.append('estudiante')
+        if (novedad.tipo_novedad.value if novedad.tipo_novedad else None) != tipo_enum.value:
+            cambios_criticos.append('tipo')
+        if (novedad.gravedad.value if novedad.gravedad else None) != gravedad_enum.value:
+            cambios_criticos.append('gravedad')
+        if (novedad.fecha.strftime('%Y-%m-%d') if novedad.fecha else None) != fecha_form:
+            cambios_criticos.append('fecha')
+        if cambios_criticos and not confirmar_critico:
+            flash('Confirmación requerida: marcaste cambios críticos (gravedad/tipo/fecha/estudiante).', 'warning')
+            return redirect(url_for('colegio.editar_novedad', novedad_id=novedad.id))
+
+        nuevo_informe = _reconstruir_informe_novedad(cel=cel, articulo=articulo, situacion=situacion, version_estudiante=version_estudiante, acciones=acciones)
+        cambios = []
+        def add(campo, antes, despues):
+            if (antes or '') != (despues or ''):
+                cambios.append({'campo': campo, 'antes': antes, 'despues': despues})
+        add('estudiante_id', str(novedad.estudiante_id), str(estudiante_id))
+        add('fecha', novedad.fecha.strftime('%Y-%m-%d') if novedad.fecha else '', fecha_form)
+        add('tipo_novedad', novedad.tipo_novedad.value if novedad.tipo_novedad else '', tipo_enum.value)
+        add('gravedad', novedad.gravedad.value if novedad.gravedad else '', gravedad_enum.value)
+        add('informe', novedad.informe or '', nuevo_informe)
+
+        if not cambios:
+            flash('No se detectaron cambios.', 'info')
+            return redirect(volver_url)
+
+        try:
+            novedad.estudiante_id = estudiante_id
+            novedad.fecha = fecha_obj
+            novedad.tipo_novedad = tipo_enum
+            novedad.gravedad = gravedad_enum
+            novedad.informe = nuevo_informe
+            novedad.editada_en = datetime.utcnow()
+            novedad.editada_por = current_user.id
+
+            registrar_cambios_historial(
+                tabla_origen='novedades',
+                registro_id=novedad.id,
+                usuario_id=current_user.id,
+                estudiante_id=novedad.estudiante_id,
+                accion='UPDATE',
+                cambios=cambios,
+            )
+            db.session.commit()
+            flash('✅ Observación actualizada. Se registró trazabilidad del cambio.', 'success')
+            return redirect(volver_url)
+        except Exception as e:
+            db.session.rollback()
+            import traceback
+            traceback.print_exc()
+            flash(f'Error al guardar la edición de la observación: {str(e)}', 'danger')
+            return redirect(url_for('colegio.editar_novedad', novedad_id=novedad.id))
+
+    return render_template(
+        'observador/editar_novedad.html',
+        layout=layout,
+        volver_url=volver_url,
+        novedad=novedad,
+        campos=campos,
+        estudiantes=estudiantes,
+        tipos_novedad=[t.value for t in TipoNovedad],
+        tipos_gravedad=[g.value for g in TipoGravedad],
+    )
+
+
+@colegio_bp.route('/novedades/<int:novedad_id>/anular', methods=['POST'])
+@login_required
+def anular_novedad(novedad_id):
+    novedad = Novedad.query.options(joinedload(Novedad.estudiante)).get_or_404(novedad_id)
+    if novedad.registrada_por != current_user.id or not novedad.estudiante or novedad.estudiante.colegio_id != current_user.colegio_id:
+        abort(403)
+    if getattr(novedad, 'anulada', False):
+        flash('La observación ya estaba anulada.', 'info')
+        return redirect(request.referrer or (url_for('docente.observador') if current_user.rol == 'docente' else url_for('colegio.convivencia')))
+
+    motivo = (request.form.get('motivo_anulacion') or '').strip()
+    if len(motivo) < 5:
+        flash('Debes indicar un motivo de anulación (mínimo 5 caracteres).', 'warning')
+        return redirect(request.referrer or url_for('colegio.convivencia'))
+
+    from app.services.auditoria_service import registrar_cambios_historial
+
+    novedad.anulada = True
+    novedad.anulada_en = datetime.utcnow()
+    novedad.anulada_por = current_user.id
+    novedad.motivo_anulacion = motivo
+
+    # Constancia en alertas ligadas (sin borrarlas)
+    alertas = Alerta.query.filter_by(novedad_id=novedad.id).all()
+    marca = datetime.now().strftime('%d/%m/%Y %H:%M')
+    usuario_nombre = _usuario_nombre(current_user)
+    for alerta in alertas:
+        nota = f"[ANULACIÓN NOVEDAD #{novedad.id} {marca} - {usuario_nombre}]: {motivo}"
+        alerta.descripcion = ((alerta.descripcion or '') + "\n\n" + nota).strip()
+        if alerta.tipo == 'IMPRESION_OBSERVADOR' and not alerta.atendida:
+            alerta.atendida = True
+            alerta.activa = False
+            alerta.fecha_atencion = datetime.now()
+            alerta.atendida_por = current_user.id
+
+    registrar_cambios_historial(
+        tabla_origen='novedades',
+        registro_id=novedad.id,
+        usuario_id=current_user.id,
+        estudiante_id=novedad.estudiante_id,
+        accion='ANULAR',
+        cambios=[{'campo': 'anulada', 'antes': 'False', 'despues': 'True'}, {'campo': 'motivo_anulacion', 'antes': '', 'despues': motivo}],
+    )
+    db.session.commit()
+    flash('✅ Observación anulada (sin borrado físico). Se registró trazabilidad.', 'success')
+    return redirect(request.referrer or (url_for('docente.observador') if current_user.rol == 'docente' else url_for('colegio.convivencia')))
 
 
 @colegio_bp.route("/convivencia/alerta/<int:alerta_id>/resolver", methods=["POST"])
 @login_required
 def resolver_alerta_convivencia(alerta_id):
-    if current_user.rol not in ['admin_colegio', 'superadmin']:
+    if current_user.rol not in ['admin_colegio', 'superadmin', 'coordinador']:
         abort(403)
 
     alerta = Alerta.query.get_or_404(alerta_id)
     if not alerta.estudiante or alerta.estudiante.colegio_id != current_user.colegio_id:
+        abort(403)
+    sede_id = session.get('sede_actual_id')
+    if sede_id and current_user.rol == 'coordinador' and alerta.estudiante.sede_id != sede_id:
         abort(403)
 
     constancia = request.form.get('constancia', '').strip()
@@ -3346,6 +4634,7 @@ def imprimir_permiso_admin(id):
     # Buscamos el permiso
     permiso = Permiso.query.filter_by(id=id, colegio_id=current_user.colegio_id).first_or_404()
     docente = permiso.docente
+    colegio = Colegio.query.get(current_user.colegio_id)
 
     # ✅ EXTRAER DATOS DEL SOLICITANTE (DOCENTE QUE PIDIÓ EL PERMISO)
     sol_nombre = getattr(docente, 'nombre', '') or ''
@@ -3362,11 +4651,20 @@ def imprimir_permiso_admin(id):
     from datetime import datetime as dt
     now = dt.now()
 
+    escudo_pdf_src = None
+    if colegio and getattr(colegio, 'escudo_path', None):
+        abs_p = _escudo_abs_path(colegio.escudo_path)
+        if abs_p and os.path.exists(abs_p):
+            from pathlib import Path
+            escudo_pdf_src = Path(abs_p).as_uri()
+
     # Renderizamos la plantilla con TODAS las variables que necesita
     html_content = render_template(
         "docentes/planilla_permiso_pdf.html",
         permiso=permiso,
         docente=docente,
+        colegio=colegio,
+        escudo_pdf_src=escudo_pdf_src,
         sol_nombre=sol_nombre,
         sol_seg_nom=sol_seg_nom,
         sol_apellido=sol_apellido,
@@ -3435,16 +4733,35 @@ def cambiar_estado_usuario_operativo(usuario_id):
 # ALERTAS DE IMPRESIÓN PARA SECRETARÍA (VERSIÓN FINAL CORREGIDA)
 # ==========================================================
 
+def _enriquecer_alerta_impresion(alerta):
+    import re
+    desc = alerta.descripcion or ''
+    match_nov = re.search(r'ID_NOVEDAD:(\d+)', desc)
+    match_cit = re.search(r'ID_CITACION:(\d+)', desc)
+    alerta.novedad_id_extraido = int(match_nov.group(1)) if match_nov else None
+    alerta.citacion_id_extraido = int(match_cit.group(1)) if match_cit else getattr(alerta, 'citacion_id', None)
+
+    if alerta.tipo == 'IMPRESION_CITACION':
+        alerta.tipo_label = 'Citación'
+        alerta.icono = 'bi-envelope-paper'
+        alerta.pdf_url = url_for('colegio.citacion_pdf', citacion_id=alerta.citacion_id_extraido) if alerta.citacion_id_extraido else None
+    else:
+        alerta.tipo_label = 'Observador'
+        alerta.icono = 'bi-file-earmark-text'
+        alerta.pdf_url = url_for('docente.observador_pdf', estudiante_id=alerta.estudiante_id, novedad_id=alerta.novedad_id_extraido)
+    return alerta
+
+
 @colegio_bp.route("/alertas-impresion")
 @login_required
 def alertas_impresion():
-    """Panel exclusivo para secretaría/coordinador: muestra observadores pendientes de imprimir"""
+    """Panel para secretaría/coordinador/admin: observadores y citaciones pendientes de imprimir"""
     if current_user.rol not in ['secretaria', 'coordinador', 'admin_colegio']:
         abort(403)
 
     consulta = Alerta.query.join(Estudiante, Alerta.estudiante_id == Estudiante.id).filter(
         Estudiante.colegio_id == current_user.colegio_id,
-        Alerta.tipo == 'IMPRESION_OBSERVADOR',
+        Alerta.tipo.in_(['IMPRESION_OBSERVADOR', 'IMPRESION_CITACION']),
         Alerta.atendida == False
     )
     sede_id = session.get('sede_actual_id')
@@ -3452,14 +4769,20 @@ def alertas_impresion():
         consulta = consulta.filter(Estudiante.sede_id == sede_id)
     alertas_pendientes = consulta.order_by(Alerta.fecha_creacion.desc()).all()
 
-    import re
     for alerta in alertas_pendientes:
-        match = re.search(r'ID_NOVEDAD:(\d+)', alerta.descripcion or '')
-        alerta.novedad_id_extraido = int(match.group(1)) if match else None
+        _enriquecer_alerta_impresion(alerta)
+
+    if current_user.rol == 'coordinador':
+        layout = "coordinador/coordinador_base.html"
+    elif current_user.rol == 'secretaria':
+        layout = "secretaria/secretaria_base.html"
+    else:
+        layout = "colegio/colegio_base.html"
 
     return render_template(
         "colegio/alertas_impresion.html",
-        alertas=alertas_pendientes
+        alertas=alertas_pendientes,
+        layout=layout
     )
 
 
@@ -3472,6 +4795,9 @@ def marcar_alerta_atendida(alerta_id):
 
     alerta = Alerta.query.get_or_404(alerta_id)
     if alerta.estudiante.colegio_id != current_user.colegio_id:
+        abort(403)
+    sede_id = session.get('sede_actual_id')
+    if sede_id and current_user.rol == 'coordinador' and alerta.estudiante.sede_id != sede_id:
         abort(403)
 
     alerta.atendida = True
@@ -3486,7 +4812,7 @@ def marcar_alerta_atendida(alerta_id):
 @colegio_bp.route("/marcar-e-imprimir/<int:alerta_id>", methods=["POST"])
 @login_required
 def marcar_e_imprimir(alerta_id):
-    """Marca la alerta como atendida y redirige al PDF del observador."""
+    """Marca la alerta como atendida y devuelve/abre el PDF correspondiente (observador o citacion)."""
     if current_user.rol not in ['secretaria', 'coordinador', 'admin_colegio']:
         abort(403)
 
@@ -3494,25 +4820,28 @@ def marcar_e_imprimir(alerta_id):
 
     if alerta.estudiante.colegio_id != current_user.colegio_id:
         abort(403)
+    sede_id = session.get('sede_actual_id')
+    if sede_id and current_user.rol == 'coordinador' and alerta.estudiante.sede_id != sede_id:
+        abort(403)
 
     alerta.atendida = True
     alerta.fecha_atencion = datetime.now()
     alerta.atendida_por = current_user.id
     db.session.commit()
 
-    import re
-    match = re.search(r'ID_NOVEDAD:(\d+)', alerta.descripcion or '')
-    novedad_id = int(match.group(1)) if match else None
+    _enriquecer_alerta_impresion(alerta)
 
-    # ✅ Petición AJAX: responder JSON y no redirigir
+    # Peticion AJAX: responder JSON y no redirigir
     if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
         return jsonify({"status": "ok", "message": "Alerta marcada"})
 
-    # Fallback sin JS: redirigir al PDF
+    # Fallback sin JS: redirigir al PDF correspondiente
+    if alerta.tipo == 'IMPRESION_CITACION' and alerta.citacion_id_extraido:
+        return redirect(url_for('colegio.citacion_pdf', citacion_id=alerta.citacion_id_extraido))
     return redirect(url_for(
         'docente.observador_pdf',
         estudiante_id=alerta.estudiante_id,
-        novedad_id=novedad_id
+        novedad_id=alerta.novedad_id_extraido
     ))
 
 
@@ -3524,6 +4853,13 @@ def imprimir_observador_secretaria(estudiante_id):
         abort(403)
 
     import re
+
+    estudiante = Estudiante.query.filter_by(
+        id=estudiante_id, colegio_id=current_user.colegio_id
+    ).first_or_404()
+    sede_id = session.get('sede_actual_id')
+    if sede_id and current_user.rol == 'coordinador' and estudiante.sede_id != sede_id:
+        abort(403)
 
     # 1. Intentar obtener el ID de la novedad desde la URL
     novedad_id = request.args.get('novedad_id', type=int)
@@ -3555,12 +4891,16 @@ def inject_alertas_count():
         and current_user.rol in ['secretaria', 'coordinador', 'admin_colegio']
         and current_user.colegio_id
     ):
-        count = Alerta.query.join(Estudiante).filter(
+        consulta = Alerta.query.join(Estudiante).filter(
             Estudiante.colegio_id == current_user.colegio_id,
-            Alerta.tipo == 'IMPRESION_OBSERVADOR',
+            Alerta.tipo.in_(['IMPRESION_OBSERVADOR', 'IMPRESION_CITACION']),
             Alerta.activa == True,
             Alerta.atendida == False
-        ).count()
+        )
+        sede_id = session.get('sede_actual_id')
+        if sede_id and current_user.rol == 'coordinador':
+            consulta = consulta.filter(Estudiante.sede_id == sede_id)
+        count = consulta.count()
         return dict(alertas_pendientes_count=count)
 
     return dict(alertas_pendientes_count=0)

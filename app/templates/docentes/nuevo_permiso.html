@@ -124,24 +124,25 @@
             <!-- 1. ENCABEZADO OFICIAL -->
             <table class="planilla-table" style="margin-bottom: 25px;">
                 <tr>
-                    <td rowspan="2" class="header-logo">
-                        <div style="border: 1px solid #000; padding: 6px; display: inline-block;">
-                            ESCUDO<br>MEDELLÍN
+                    <td rowspan="2" class="header-logo" style="vertical-align:middle;">
+                        {% if colegio_actual and colegio_actual.escudo_path %}
+                        <img src="{{ url_for('static', filename=colegio_actual.escudo_path) }}" alt="Escudo institucional" style="max-width:75px; max-height:75px; object-fit:contain;">
+                        {% else %}
+                        <div style="border: 1px solid #000; padding: 6px; display: inline-block; font-size:10px; line-height:1.2;">
+                            ESCUDO<br>INSTITUCIÓN
                         </div>
+                        {% endif %}
                     </td>
                     <td class="header-title">
-                        INSTITUCIÓN EDUCATIVA JUAN DE DIOS<br>CARVAJAL
+                        {{ colegio_actual.nombre if colegio_actual else 'INSTITUCIÓN EDUCATIVA' }}
                     </td>
-                    <td class="header-codigo">
-                        Código:<br>FD 21
+                    <td class="header-codigo" rowspan="2" style="vertical-align:middle;">
+                        Código:<br>FD 21<br><span style="font-weight:normal;">13-05-2015</span>
                     </td>
                 </tr>
                 <tr>
                     <td class="header-title" style="font-size: 18px;">
                         SOLICITUD DE PERMISO
-                    </td>
-                    <td class="header-codigo" style="vertical-align: middle;">
-                        13-05-2015
                     </td>
                 </tr>
             </table>

@@ -1,0 +1,112 @@
+{% extends layout|default("colegio/colegio_base.html") %}
+
+{% block colegio_page_title %}Citaciones{% endblock %}
+{% block header_title %}Citaciones{% endblock %}
+
+{% block colegio_content %}
+<div class="container-fluid mt-4">
+    <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
+        <div>
+            <h4 class="mb-1"><i class="bi bi-envelope-paper me-2"></i>Citaciones a acudientes</h4>
+            <p class="text-muted mb-0">Citaciones agrupadas por estudiante. Abre el formato editable para imprimir/PDF.</p>
+        </div>
+        <span class="badge bg-secondary fs-6 px-3 py-2">Total: {{ total_citaciones }}</span>
+    </div>
+
+    <div class="card shadow-sm border-0">
+        <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center py-3">
+            <h5 class="mb-0"><i class="bi bi-people-fill me-2"></i> Estudiantes con citaciones</h5>
+            <span class="badge bg-light text-dark">Total: {{ citaciones_agrupadas|length }} estudiantes</span>
+        </div>
+        <div class="card-body p-0">
+            <div class="accordion accordion-flush" id="accordionCitaciones">
+                {% for item in citaciones_agrupadas %}
+                {% set est = item.estudiante %}
+                <div class="accordion-item">
+                    <h2 class="accordion-header" id="headingCit{{ est.id if est else loop.index }}">
+                        <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#collapseCit{{ est.id if est else loop.index }}" aria-expanded="false">
+                            <div class="w-100 d-flex align-items-center justify-content-between flex-wrap gap-3">
+                                <div class="d-flex align-items-center flex-wrap gap-2" style="flex: 1;">
+                                    <div class="d-flex align-items-baseline gap-2">
+                                        <strong class="fs-6">{{ est.apellido if est else '—' }}, {{ est.nombre if est else '—' }}</strong>
+                                        {% if est and est.segundo_nombre %}
+                                            <span class="text-muted small">{{ est.segundo_nombre }}</span>
+                                        {% endif %}
+                                    </div>
+                                    <span class="badge bg-secondary ms-2">{{ item.grado }}</span>
+                                    {% if item.sede %}
+                                        <span class="badge bg-light text-dark border">{{ item.sede }}</span>
+                                    {% endif %}
+                                </div>
+                                <div class="d-flex gap-2 flex-shrink-0">
+                                    <span class="badge bg-primary">{{ item.citaciones|length }} Citaciones</span>
+                                    {% if item.pendientes > 0 %}
+                                        <span class="badge bg-warning text-dark">{{ item.pendientes }} Pendientes</span>
+                                    {% else %}
+                                        <span class="badge bg-success">Sin pendientes</span>
+                                    {% endif %}
+                                </div>
+                            </div>
+                        </button>
+                    </h2>
+                    <div id="collapseCit{{ est.id if est else loop.index }}" class="accordion-collapse collapse" data-bs-parent="#accordionCitaciones">
+                        <div class="accordion-body p-0">
+                            <table class="table table-sm table-hover mb-0 align-middle">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th class="ps-4">Fecha cita</th>
+                                        <th>Acudiente</th>
+                                        <th>Origen</th>
+                                        <th>Estado</th>
+                                        <th class="text-end pe-4">Acción</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for c in item.citaciones %}
+                                    <tr>
+                                        <td class="ps-4">{{ c.fecha_citacion.strftime('%d/%m/%Y %H:%M') if c.fecha_citacion else '-' }}</td>
+                                        <td>
+                                            {% if c.acudiente %}
+                                                {{ c.acudiente.nombre }} {{ c.acudiente.apellido or '' }}
+                                            {% else %}
+                                                -
+                                            {% endif %}
+                                        </td>
+                                        <td><span class="badge bg-secondary">{{ c.tipo_origen or 'MANUAL' }}</span></td>
+                                        <td>
+                                            {% set est_c = (c.estado or 'PENDIENTE')|upper %}
+                                            {% if est_c == 'BORRADOR' %}
+                                                <span class="badge bg-info text-dark">Borrador (revisar)</span>
+                                            {% elif est_c == 'PENDIENTE' %}
+                                                <span class="badge bg-warning text-dark">Pendiente</span>
+                                            {% elif est_c == 'DESPACHADA' %}
+                                                <span class="badge bg-primary">Despachada</span>
+                                            {% elif est_c in ['NOTIFICADA', 'CONFIRMADA'] %}
+                                                <span class="badge bg-success">{{ c.estado }}</span>
+                                            {% else %}
+                                                <span class="badge bg-secondary">{{ c.estado or 'PENDIENTE' }}</span>
+                                            {% endif %}
+                                        </td>
+                                        <td class="text-end pe-4">
+                                            <a class="btn btn-sm btn-outline-primary" href="{{ url_for(formato_endpoint|default('colegio.formato_citacion'), citacion_id=c.id) }}">
+                                                <i class="bi bi-file-earmark-text"></i> Formato / PDF
+                                            </a>
+                                        </td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+                {% else %}
+                <div class="text-center py-5 text-muted">
+                    <i class="bi bi-inbox fs-1 d-block mb-3"></i>
+                    No hay citaciones registradas.
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -7,15 +7,27 @@ Dashboard del Colegio
 {% block colegio_content %}
 
 <!-- Encabezado -->
-<div class="d-flex justify-content-between align-items-center mb-4">
-    <div>
-        <h2 class="fw-bold mb-1">
-            <i class="bi bi-speedometer2"></i>
-            Dashboard del Colegio
-        </h2>
-        <p class="text-muted mb-0">
-            Resumen general de gestión institucional
-        </p>
+<div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-3">
+    <div class="d-flex align-items-center gap-3">
+        <div class="border rounded bg-white d-flex align-items-center justify-content-center" style="width:72px;height:72px;overflow:hidden;">
+            {% if colegio_escudo_url %}
+                <img src="{{ colegio_escudo_url }}" alt="Escudo institucional" style="max-width:100%;max-height:100%;object-fit:contain;">
+            {% else %}
+                <div class="text-muted small text-center lh-sm px-1">ESCUDO<br>INSTITUCIÓN</div>
+            {% endif %}
+        </div>
+        <div>
+            <h2 class="fw-bold mb-1">
+                <i class="bi bi-speedometer2"></i>
+                Dashboard del Colegio
+            </h2>
+            <p class="text-muted mb-0">{{ colegio.nombre if colegio else 'Gestión institucional' }}</p>
+            {% if current_user.rol == 'admin_colegio' %}
+            <a href="{{ url_for('colegio.configuracion_escudo') }}" class="btn btn-outline-primary btn-sm mt-1">
+                <i class="bi bi-image me-1"></i>Gestionar escudo institucional
+            </a>
+            {% endif %}
+        </div>
     </div>
 
     <div class="badge bg-light text-dark fs-6 p-2">

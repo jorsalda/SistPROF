@@ -49,6 +49,16 @@ class Novedad(db.Model):
         nullable=True
     )
 
+    # Anulación lógica (trazable, sin borrado físico)
+    anulada = db.Column(db.Boolean, nullable=False, default=False, server_default=db.text("false"))
+    anulada_en = db.Column(db.DateTime, nullable=True)
+    anulada_por = db.Column(
+        db.Integer,
+        db.ForeignKey("usuarios.id", ondelete="SET NULL"),
+        nullable=True
+    )
+    motivo_anulacion = db.Column(db.Text, nullable=True)
+
     estudiante_id = db.Column(
         db.Integer,
         db.ForeignKey("estudiantes.id", ondelete="CASCADE"),
@@ -63,8 +73,9 @@ class Novedad(db.Model):
     # Relaciones
     estudiante = db.relationship("Estudiante", backref="novedades", lazy=True)
 
-    # ✅ Relación para el que editó (opcional, pero buena práctica)
+    # ✅ Relación para el que editó / anuló
     usuario_edicion = db.relationship("Usuario", foreign_keys=[editada_por])
+    usuario_anulacion = db.relationship("Usuario", foreign_keys=[anulada_por])
 
     def __repr__(self):
         return f'<Novedad {self.estudiante_id} - {self.tipo_novedad} ({self.gravedad})>'

@@ -216,4 +216,36 @@ def create_app():
             return dict(permisos_pendientes_admin=count)
         return dict(permisos_pendientes_admin=0)
 
+    @app.context_processor
+    def inject_colegio_escudo():
+        """Disponibiliza escudo/nombre del colegio en todos los dashboards/paneles."""
+        from flask import url_for
+        from flask_login import current_user
+        from app.models.colegio import Colegio
+
+        if not getattr(current_user, "is_authenticated", False):
+            return {"colegio_actual": None, "colegio_escudo_url": None}
+
+        colegio = getattr(current_user, "colegio", None)
+        colegio_id = getattr(current_user, "colegio_id", None)
+        if not colegio and colegio_id:
+            try:
+                colegio = db.session.get(Colegio, int(colegio_id))
+            except Exception:
+                colegio = None
+
+        escudo_url = None
+        if colegio and getattr(colegio, "escudo_path", None):
+            try:
+                static_folder = app.static_folder or os.path.join(os.path.dirname(__file__), "..", "static")
+                abs_static = os.path.abspath(static_folder)
+                abs_p = os.path.abspath(os.path.join(abs_static, colegio.escudo_path))
+                if abs_p.startswith(abs_static + os.sep) and os.path.exists(abs_p):
+                    v = int(os.path.getmtime(abs_p))
+                    escudo_url = url_for("static", filename=colegio.escudo_path, v=v)
+            except Exception:
+                escudo_url = None
+
+        return {"colegio_actual": colegio, "colegio_escudo_url": escudo_url}
+
     return app

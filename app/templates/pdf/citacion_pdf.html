@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <style>
+        @page { size: letter portrait; margin: 1cm; }
+        body { font-family: Arial, sans-serif; font-size: 14px; color: #000; margin: 0; padding: 0; }
+        table { width: 100%; border-collapse: collapse; margin-bottom: 10px; background: white; }
+        td, th { border: 1px solid #000; padding: 5px 8px; vertical-align: top; background: white; }
+        .bg-blue { background-color: #dce6f1 !important; font-weight: bold; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        .firma-box { height: 70px; vertical-align: bottom; }
+        .firma-linea { border-top: 1px solid #000; margin-top: 45px; padding-top: 3px; font-size: 12px; text-align: center; }
+    </style>
+</head>
+<body>
+    <!-- ENCABEZADO -->
+    <table style="margin-bottom: 0;">
+        <tr>
+            <td rowspan="2" style="width: 15%; text-align: center; vertical-align: middle; height:95px;">
+                {% if escudo_pdf_src %}
+                <img src="{{ escudo_pdf_src }}" alt="Escudo" style="max-width:78px; max-height:78px; width:auto; height:auto; object-fit:contain; display:block; margin:0 auto;">
+                {% elif colegio and colegio.escudo_path %}
+                <img src="{{ url_for('static', filename=colegio.escudo_path, _external=True) }}" alt="Escudo" style="max-width:78px; max-height:78px; width:auto; height:auto; object-fit:contain; display:block; margin:0 auto;">
+                {% else %}
+                <div style="border: 1px solid #000; padding: 8px 5px; display: inline-block; font-size: 9px; line-height: 1.2;">ESCUDO<br>INSTITUCIÓN</div>
+                {% endif %}
+            </td>
+            <td style="width: 60%; text-align: center; font-weight: bold; font-size: 15px; vertical-align: middle;">
+                {{ colegio.nombre if colegio else 'INSTITUCIÓN EDUCATIVA' }}
+            </td>
+            <td style="width: 25%; font-size: 12px; vertical-align: middle; text-align: right;">
+                CÓDIGO:<br>{{ codigo or 'GC-PC-F02' }}
+            </td>
+        </tr>
+        <tr>
+            <td style="font-size: 14px; font-weight: bold; text-align: center; vertical-align: middle;">CITACIÓN</td>
+            <td style="vertical-align: middle; text-align: right;">FECHA DE CITACIÓN:<br>{{ fecha_emision }}</td>
+        </tr>
+    </table>
+
+    <!-- DATOS -->
+    <table>
+        <tr>
+            <td style="width: 40%; padding: 7px 10px;"><b>NOMBRE ESTUDIANTE:</b><br>{{ estudiante_nombre }}</td>
+            <td style="width: 60%; padding: 7px 10px;" colspan="2"><b>GRADO:</b><br>{{ grado_nombre }}</td>
+        </tr>
+        <tr>
+            <td style="width: 40%; padding: 7px 10px;"><b>ACUDIENTE:</b><br>{{ acudiente_nombre }}</td>
+            <td style="width: 30%; padding: 7px 10px;"><b>FECHA EN LA QUE CITA:</b><br>{{ fecha_cita }}</td>
+            <td style="width: 30%; padding: 7px 10px;">
+                <b>DÍA DE CITACIÓN:</b><br>
+                {{ dia_citacion_fecha or dia_citacion or '' }}
+                {% if dia_citacion %}<div style="font-size:11px; color:#444; margin-top:3px;">{{ dia_citacion }}</div>{% endif %}
+            </td>
+        </tr>
+    </table>
+
+    <!-- DESCRIPCIÓN -->
+    <table>
+        <tr><td class="bg-blue" style="height: 22px;">DESCRIPCIÓN DE LA CITACIÓN</td></tr>
+        <tr><td style="height: 170px; white-space: pre-wrap;">{{ descripcion }}</td></tr>
+    </table>
+
+    <!-- FIRMAS -->
+    <table>
+        <tr>
+            <td class="firma-box" style="width: 33.33%;">
+                <div style="min-height:40px; display:block; text-align:center; font-style:italic; font-size:12px; padding-top:18px;">{{ firma_acudiente_nombre or '' }}</div>
+                <div class="firma-linea" style="margin-top:4px;">Firma del acudiente</div>
+            </td>
+            <td class="firma-box" style="width: 33.33%;">
+                <div style="min-height:40px; display:block; text-align:center; font-style:italic; font-size:12px; padding-top:18px;">{{ firma_estudiante_nombre or '' }}</div>
+                <div class="firma-linea" style="margin-top:4px;">Firma del estudiante</div>
+            </td>
+            <td class="firma-box" style="width: 33.33%;">
+                <div style="min-height:40px; display:block; text-align:center; font-style:italic; font-size:12px; padding-top:18px;">{{ firma_quien_cita_nombre or '' }}</div>
+                <div class="firma-linea" style="margin-top:4px;">Firma de quien cita / Rectoría-Coordinación</div>
+            </td>
+        </tr>
+    </table>
+
+    <div style="text-align: center; font-size: 0.65rem; margin-top: 8px;">Página 1 de 1</div>
+</body>
+</html>

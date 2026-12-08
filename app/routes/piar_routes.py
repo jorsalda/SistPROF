@@ -27,6 +27,8 @@ def obtener_base_template(rol):
         return "coordinador/coordinador_base.html"
     elif rol == 'psicologo':
         return "psicologo/psicologo_base.html"
+    elif rol == 'profesional_piar':
+        return "piar/profesional_piar_base.html"
     elif rol == 'acudiente':
         return "acudientes/acudiente_base.html"
     elif rol == 'estudiante':

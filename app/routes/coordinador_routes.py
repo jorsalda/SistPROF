@@ -215,11 +215,32 @@ def observador():
                 flash("Faltan campos obligatorios.", "danger")
                 return redirect(url_for("coordinador.observador"))
 
-            estudiante_ref = Estudiante.query.filter_by(
-                id=estudiante_id, colegio_id=current_user.colegio_id, activo=True
-            ).first_or_404()
+            filtros_estudiante = {
+                "id": estudiante_id,
+                "colegio_id": current_user.colegio_id,
+                "activo": True,
+            }
+            if sede_id:
+                filtros_estudiante["sede_id"] = sede_id
+            estudiante_ref = Estudiante.query.filter_by(**filtros_estudiante).first_or_404()
 
             informe_completo = f"CEL: {cel}\nARTÍCULO MANUAL: {articulo_manual}\n\nSITUACIÓN:\n{informe}\n\nVERSIÓN DEL ESTUDIANTE:\n{version_estudiante}\n\nACCIONES PEDAGÓGICAS:\n{acciones}"
+
+            duplicada = Novedad.query.filter_by(
+                estudiante_id=estudiante_ref.id,
+                tipo_novedad=TipoNovedad[tipo_novedad_str],
+                gravedad=TipoGravedad[gravedad_str],
+                informe=informe_completo,
+                fecha=fecha_obj,
+                registrada_por=current_user.id,
+            ).order_by(Novedad.id.desc()).first()
+            if duplicada:
+                cit_existente = CitacionAcudiente.query.filter_by(novedad_id=duplicada.id).order_by(CitacionAcudiente.id.desc()).first()
+                if cit_existente:
+                    flash("⚠️ Esta observación ya fue registrada. Se abrió la citación existente para revisión.", "warning")
+                    return redirect(url_for("colegio.formato_citacion", citacion_id=cit_existente.id))
+                flash("⚠️ Esta observación ya fue registrada (posible doble clic). No se duplicó.", "warning")
+                return redirect(url_for("coordinador.observador"))
 
             nueva_novedad = Novedad(
                 estudiante_id=estudiante_ref.id,
@@ -261,7 +282,15 @@ def observador():
                     atendida=False
                 ))
 
+            # ✅ Citación automática + alerta al superior inmediato (configurable)
+            from app.services.convivencia_service import procesar_convivencia_por_novedad
+            resumen_cit = procesar_convivencia_por_novedad(novedad=nueva_novedad, actor=current_user)
+
             db.session.commit()
+            if resumen_cit.get("citacion_ids"):
+                citacion_id = resumen_cit["citacion_ids"][0]
+                flash("✅ Observación registrada. Se generó una citación: revísala/edítala antes de despachar.", "warning")
+                return redirect(url_for("colegio.formato_citacion", citacion_id=citacion_id))
             flash("✅ Observación registrada exitosamente.", "success")
             return redirect(url_for("coordinador.observador"))
         except Exception as e:
@@ -307,6 +336,8 @@ def observador():
         tipos_gravedad=[g.value for g in TipoGravedad],
         layout="coordinador/coordinador_base.html",
         observador_endpoint="coordinador.observador",
+        observador_pdf_endpoint="docente.observador_pdf",
+        resolver_alerta_endpoint="docente.resolver_alerta",
         puede_resolver_alertas=False,
         datetime=datetime,
     )
@@ -314,14 +345,16 @@ def observador():
 @coordinador_bp.route("/citaciones")
 @login_required
 def citaciones():
-    flash("El módulo de Citaciones está en construcción.", "info")
-    return redirect(url_for('coordinador.dashboard'))
+    if not current_user.es_coordinador:
+        abort(403)
+    return redirect(url_for('colegio.citaciones'))
 
 @coordinador_bp.route("/convivencia")
 @login_required
 def convivencia():
-    flash("El módulo de Convivencia está en construcción.", "info")
-    return redirect(url_for('coordinador.dashboard'))
+    if not current_user.es_coordinador:
+        abort(403)
+    return redirect(url_for('colegio.convivencia'))
 
 @coordinador_bp.route("/seguimiento")
 @login_required

@@ -1,0 +1,235 @@
+{% extends layout|default("colegio/colegio_base.html") %}
+
+{% block colegio_page_title %}Formato de Citación{% endblock %}
+
+{% block colegio_content %}
+<style>
+    .planilla-container { background: white; padding: 25px; font-family: Arial, sans-serif; font-size: 14px; color: #000; border: 1px solid #000; }
+    .planilla-table { width: 100%; border-collapse: collapse; margin-bottom: 15px; }
+    .planilla-table th, .planilla-table td { border: 1px solid #000; padding: 6px 8px; vertical-align: top; }
+    .bg-blue-light { background-color: #dce6f1; font-weight: bold; }
+    .planilla-input { width: 100%; border: none; background: transparent; font-family: Arial, sans-serif; font-size: 14px; outline: none; padding: 2px; resize: none; }
+    .header-logo { width: 15%; text-align: center; vertical-align: middle; }
+    .header-title { width: 60%; text-align: center; font-weight: bold; font-size: 16px; vertical-align: middle; }
+    .header-codigo { width: 25%; font-size: 13px; vertical-align: top; text-align: right; }
+    .firma-box { height: 80px; vertical-align: bottom; }
+    .firma-linea { border-top: 1px solid #000; margin-top: 50px; padding-top: 4px; text-align: center; font-size: 12px; }
+    @media print {
+        nav, footer, #sidebar, .sidebar, .navbar, .topbar, .no-print { display: none !important; }
+        body, html, .main-content, .container-fluid, .colegio-content, .coordinador-content { background: white !important; padding: 0 !important; margin: 0 !important; width: 100% !important; }
+        @page { size: letter portrait; margin: 1cm; }
+        .planilla-container { box-shadow: none !important; padding: 0 !important; margin: 0 auto !important; max-width: 100% !important; width: 100% !important; border: none !important; }
+    }
+</style>
+
+<div class="d-flex justify-content-between align-items-center mb-3 no-print flex-wrap gap-2">
+    <div>
+        <h4 class="mb-1"><i class="bi bi-envelope-paper me-2"></i>Formato de citación {% if solo_lectura %}(solo lectura){% else %}(editable){% endif %}</h4>
+        <p class="text-muted mb-0">
+            {% if solo_lectura %}
+            Puedes ver esta citación, pero no editarla ni despacharla porque no eres el docente que la registró.
+            {% else %}
+            Revisa/edita los campos y genera el PDF para imprimir.
+            {% endif %}
+        </p>
+    </div>
+    <a href="{{ volver_url }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> Volver</a>
+</div>
+
+<form method="POST" action="{{ url_for(pdf_endpoint, citacion_id=citacion.id) }}" {% if not modo_docente %}target="_blank"{% endif %}>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+
+    <div class="planilla-container">
+        <table class="planilla-table" style="margin-bottom: 0;">
+            <tr>
+                <td rowspan="2" class="header-logo" style="vertical-align:middle; height:95px;">
+                    {% if colegio and colegio.escudo_path %}
+                    <img src="{{ url_for('static', filename=colegio.escudo_path) }}" alt="Escudo institucional" style="max-width:78px; max-height:78px; width:auto; height:auto; object-fit:contain; display:block; margin:0 auto;">
+                    {% else %}
+                    <div style="border: 1px solid #000; padding: 8px 6px; display: inline-block; font-size: 10px; line-height: 1.2;">ESCUDO<br>INSTITUCIÓN</div>
+                    {% endif %}
+                </td>
+                <td class="header-title" style="vertical-align:middle;">{{ colegio.nombre if colegio else 'INSTITUCIÓN EDUCATIVA' }}</td>
+                <td class="header-codigo" style="vertical-align:middle;">
+                    CÓDIGO:<br>
+                    <input type="text" name="codigo" class="planilla-input" style="text-align:right;" value="{{ codigo_default }}" required {% if solo_lectura %}readonly{% endif %}>
+                </td>
+            </tr>
+            <tr>
+                <td class="header-title" style="font-size: 15px; vertical-align:middle;">CITACIÓN</td>
+                <td class="header-codigo" style="vertical-align: middle; text-align: right;">
+                    FECHA DE CITACIÓN:<br>
+                    <input type="date" name="fecha_emision" class="planilla-input" style="width:auto; text-align:right;" value="{{ fecha_emision_default }}" required {% if solo_lectura %}readonly{% endif %}>
+                </td>
+            </tr>
+        </table>
+
+        <table class="planilla-table">
+            <tr>
+                <td style="width: 40%; padding: 8px 10px;">
+                    <span class="fw-bold">NOMBRE ESTUDIANTE:</span><br>
+                    <input type="text" name="estudiante_nombre" class="planilla-input" value="{{ estudiante_nombre }}" required {% if solo_lectura %}readonly{% endif %}>
+                </td>
+                <td style="width: 60%; padding: 8px 10px;" colspan="2">
+                    <span class="fw-bold">GRADO:</span><br>
+                    <input type="text" name="grado_nombre" class="planilla-input" value="{{ grado_nombre }}" {% if solo_lectura %}readonly{% endif %}>
+                </td>
+            </tr>
+            <tr>
+                <td style="width: 40%; padding: 8px 10px;">
+                    <span class="fw-bold">ACUDIENTE:</span><br>
+                    <input type="text" name="acudiente_nombre" id="acudiente_nombre" class="planilla-input" value="{{ acudiente_nombre }}" required {% if solo_lectura %}readonly{% endif %}>
+                </td>
+                <td style="width: 30%; padding: 8px 10px;">
+                    <span class="fw-bold">FECHA EN LA QUE CITA:</span><br>
+                    <input type="datetime-local" name="fecha_cita" id="fecha_cita" class="planilla-input" style="width:auto; min-width: 180px; max-width:100%;" value="{{ fecha_cita_default }}" required {% if solo_lectura %}readonly{% endif %}>
+                </td>
+                <td style="width: 30%; padding: 8px 10px;">
+                    <span class="fw-bold">DÍA DE CITACIÓN:</span><br>
+                    <input type="datetime-local" name="dia_citacion_fecha" id="dia_citacion_fecha" class="planilla-input" style="width:auto; min-width: 180px; max-width:100%;" value="{{ dia_citacion_fecha_default }}" {% if solo_lectura %}readonly{% endif %}>
+                    <div id="dia_citacion_texto" class="text-muted small" style="margin-top:4px; min-height:18px; line-height:1.2;">{{ dia_citacion_texto_default or dia_citacion_default or '' }}</div>
+                    <input type="hidden" name="dia_citacion" id="dia_citacion" value="{{ dia_citacion_texto_default or dia_citacion_default or '' }}">
+                </td>
+            </tr>
+        </table>
+
+        <table class="planilla-table">
+            <tr>
+                <td class="bg-blue-light">DESCRIPCIÓN DE LA CITACIÓN</td>
+            </tr>
+            <tr>
+                <td style="height: 180px;">
+                    <textarea name="descripcion" class="planilla-input" style="height: 170px;" required {% if solo_lectura %}readonly{% endif %}>{{ descripcion_default }}</textarea>
+                </td>
+            </tr>
+        </table>
+
+        <table class="planilla-table">
+            <tr>
+                <td class="firma-box" style="width: 33.33%;">
+                    <div style="min-height:48px; display:flex; align-items:flex-end; justify-content:center; font-style:italic; font-size:13px; padding-bottom:4px; text-align:center;">
+                        {{ firma_acudiente_nombre or '' }}
+                    </div>
+                    <div class="firma-linea" style="margin-top:0;">Firma del acudiente</div>
+                </td>
+                <td class="firma-box" style="width: 33.33%;">
+                    <div style="min-height:48px; display:flex; align-items:flex-end; justify-content:center; font-style:italic; font-size:13px; padding-bottom:4px; text-align:center;">
+                        {{ firma_estudiante_nombre or '' }}
+                    </div>
+                    <div class="firma-linea" style="margin-top:0;">Firma del estudiante</div>
+                </td>
+                <td class="firma-box" style="width: 33.33%;">
+                    <div style="min-height:48px; display:flex; align-items:flex-end; justify-content:center; font-style:italic; font-size:13px; padding-bottom:4px;">
+                        <input type="text" name="quien_cita_nombre" id="quien_cita_nombre" class="planilla-input" style="text-align:center; font-style:italic;" value="{{ quien_cita_nombre_default or '' }}" placeholder="Nombre de quien cita" autocomplete="off" {% if solo_lectura %}readonly{% endif %}>
+                    </div>
+                    <div class="firma-linea" style="margin-top:0;">Firma de quien cita / Rectoría-Coordinación</div>
+                </td>
+            </tr>
+        </table>
+
+        <div class="text-center text-muted" style="font-size: 0.7rem; margin-top: 10px;">Página 1 de 1</div>
+    </div>
+
+    <div class="no-print mt-3 d-flex justify-content-between gap-2 flex-wrap">
+        <div class="small text-muted">
+            Estado: <strong>{{ citacion.estado or 'PENDIENTE' }}</strong>
+            {% if citacion.fecha_notificacion %}<span class="ms-2">Notificada: {{ citacion.fecha_notificacion.strftime('%d/%m/%Y %H:%M') }}</span>{% endif %}
+            {% if solo_lectura %}<span class="ms-2 badge bg-secondary">Solo lectura</span>{% endif %}
+        </div>
+        <div class="d-flex gap-2 flex-wrap">
+        {% if not solo_lectura %}
+        {% if modo_docente and enviar_impresion_endpoint %}
+        <button type="submit"
+                class="btn btn-primary"
+                formaction="{{ url_for(enviar_impresion_endpoint, citacion_id=citacion.id) }}"
+                formtarget="_self">
+            <i class="bi bi-send-fill me-1"></i> Guardar, despachar y enviar correo
+        </button>
+        {% else %}
+        {% if despachar_endpoint or enviar_impresion_endpoint %}
+        <button type="submit"
+                class="btn btn-primary"
+                formaction="{{ url_for(despachar_endpoint or enviar_impresion_endpoint, citacion_id=citacion.id) }}"
+                formtarget="_self">
+            <i class="bi bi-send-fill me-1"></i> Guardar, despachar y enviar correo
+        </button>
+        {% endif %}
+        <button type="submit" class="btn btn-dark">
+            <i class="bi bi-file-earmark-pdf me-1"></i> Generar PDF / Imprimir
+        </button>
+        {% endif %}
+        {% endif %}
+        </div>
+    </div>
+</form>
+
+<script>
+(function () {
+  const fechaCita = document.getElementById('fecha_cita');
+  const diaFecha = document.getElementById('dia_citacion_fecha');
+  const diaTexto = document.getElementById('dia_citacion_texto');
+  const diaHidden = document.getElementById('dia_citacion');
+  const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+
+  function pad(n){ return String(n).padStart(2,'0'); }
+  function ymdFromDate(d){ return d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate()); }
+  function setDiaTextoFromDate(d){
+    const nombre = (!isNaN(d.getTime()) && dias[d.getDay()]) ? dias[d.getDay()] : '';
+    if (diaTexto) diaTexto.textContent = nombre;
+    if (diaHidden) diaHidden.value = nombre;
+  }
+  function parseDateInput(value){
+    if (!value) return null;
+    // Soporta datetime-local (YYYY-MM-DDTHH:MM) y date (YYYY-MM-DD) como hora local.
+    const m = value.match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/);
+    if (!m) return null;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] || 0), Number(m[5] || 0));
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  function syncFromFechaCita() {
+    if (!fechaCita || !fechaCita.value) return;
+    const d = new Date(fechaCita.value);
+    if (isNaN(d.getTime())) return;
+    if (diaFecha) diaFecha.value = fechaCita.value; // datetime-local completo
+    setDiaTextoFromDate(d);
+  }
+
+  function syncFromDiaCalendario() {
+    if (!diaFecha || !diaFecha.value) return;
+    const d = parseDateInput(diaFecha.value);
+    if (!d) return;
+    setDiaTextoFromDate(d);
+    // Sincroniza FECHA EN LA QUE CITA con la misma fecha/hora seleccionada
+    if (fechaCita) {
+      fechaCita.value = diaFecha.value;
+    }
+  }
+
+  if (fechaCita) {
+    fechaCita.addEventListener('change', syncFromFechaCita);
+    fechaCita.addEventListener('input', syncFromFechaCita);
+  }
+  if (diaFecha) {
+    diaFecha.addEventListener('change', syncFromDiaCalendario);
+    diaFecha.addEventListener('input', syncFromDiaCalendario);
+  }
+
+  // Inicialización (no sincronizar en modo solo lectura)
+  const soloLectura = {{ 'true' if solo_lectura else 'false' }};
+  if (!soloLectura) {
+    if (diaFecha && diaFecha.value) {
+      syncFromDiaCalendario();
+    } else if (fechaCita && fechaCita.value) {
+      syncFromFechaCita();
+    } else if (diaHidden && diaHidden.value && diaTexto && !diaTexto.textContent) {
+      diaTexto.textContent = diaHidden.value;
+    }
+  } else {
+    if (diaHidden && diaHidden.value && diaTexto && !diaTexto.textContent) {
+      diaTexto.textContent = diaHidden.value;
+    }
+  }
+})();
+</script>
+{% endblock %}

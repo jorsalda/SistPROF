@@ -13,17 +13,24 @@ class CitacionAcudiente(db.Model):
 
     estado = db.Column(
         db.String(20),
-        default="PENDIENTE"
+        nullable=False,
+        default="PENDIENTE",
+        server_default=db.text("'PENDIENTE'")
     )
 
     # ✅ NUEVA COLUMNA AGREGADA (Conciliación con BD)
     fecha_notificacion = db.Column(db.DateTime)
 
     # ✅ COLUMNAS FALTANTES AGREGADAS (Conciliación con BD)
-    asistio = db.Column(db.Boolean, server_default=db.text("false"))
+    asistio = db.Column(db.Boolean, nullable=False, default=False, server_default=db.text("false"))
     observaciones = db.Column(db.Text)
     fecha = db.Column(db.Date, server_default=db.func.current_date())
-    notificado_inasistencia = db.Column(db.Boolean, server_default=db.text("false"))
+    notificado_inasistencia = db.Column(
+        db.Boolean,
+        nullable=False,
+        default=False,
+        server_default=db.text("false")
+    )
     registrado_por = db.Column(
         db.Integer,
         db.ForeignKey("usuarios.id", ondelete="SET NULL")
@@ -35,7 +42,7 @@ class CitacionAcudiente(db.Model):
         default=datetime.utcnow
     )
 
-    # ✅ NUEVA: el tipo de origen de la citación (TIPO_3, PIAR_TIPO2, PIAR_TIPO3)
+    # Origen de la citación (TIPO_1->TIPO_2, TIPO_2, TIPO_3, etc.)
     tipo_origen = db.Column(
         db.String(50),
         nullable=True
@@ -71,6 +78,20 @@ class CitacionAcudiente(db.Model):
     novedad = db.relationship(
         "Novedad",
         backref="citacion"
+    )
+
+    registrado_por_usuario = db.relationship(
+        "Usuario",
+        foreign_keys=[registrado_por]
+    )
+
+    __table_args__ = (
+        db.Index('idx_citaciones_estudiante', 'estudiante_id'),
+        db.Index('idx_citaciones_acudiente', 'acudiente_id'),
+        db.Index('idx_citaciones_novedad', 'novedad_id'),
+        db.Index('idx_citaciones_estado', 'estado'),
+        db.Index('idx_citaciones_tipo_origen', 'tipo_origen'),
+        db.Index('idx_citaciones_registrado_por', 'registrado_por'),
     )
 
     def __repr__(self):

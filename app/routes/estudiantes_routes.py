@@ -568,7 +568,10 @@ def mis_citaciones():
 
     citaciones = CitacionAcudiente.query.filter_by(
         estudiante_id=estudiante.id
-    ).order_by(CitacionAcudiente.fecha_citacion.desc()).all()
+    ).order_by(
+        CitacionAcudiente.fecha_citacion.desc().nullslast(),
+        CitacionAcudiente.id.desc()
+    ).all()
 
     return render_template(
         'estudiantes/mis_citaciones.html',

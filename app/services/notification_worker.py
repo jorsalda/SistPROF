@@ -116,7 +116,7 @@ def _procesar_citaciones_interno(limite: Optional[int] = None) -> Dict[str, int]
         ) \
             .join(Acudiente, CitacionAcudiente.acudiente_id == Acudiente.id) \
             .join(Estudiante, CitacionAcudiente.estudiante_id == Estudiante.id) \
-            .filter(CitacionAcudiente.estado == 'pendiente')
+            .filter(CitacionAcudiente.estado.in_(['PENDIENTE', 'pendiente']))
 
         if limite is not None:
             query = query.limit(limite)

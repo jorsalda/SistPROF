@@ -33,7 +33,8 @@ def inject_alertas_pendientes():
     if current_user.is_authenticated and current_user.rol == 'secretaria':
         count = Alerta.query.join(Estudiante).filter(
             Estudiante.colegio_id == current_user.colegio_id,
-            Alerta.tipo == "IMPRESION_OBSERVADOR",
+            Alerta.tipo.in_(["IMPRESION_OBSERVADOR", "IMPRESION_CITACION"]),
+            Alerta.activa == True,
             Alerta.atendida == False
         ).count()
         return dict(alertas_pendientes_count=count)
@@ -98,14 +99,23 @@ def alertas_impresion():
     if current_user.rol != 'secretaria':
         abort(403)
 
-    # Buscamos todas las alertas de impresión pendientes de estudiantes del colegio de la secretaria
+    # Cola compartida (misma plantilla/acciones que coordinador/admin)
     alertas = Alerta.query.join(Estudiante).filter(
         Estudiante.colegio_id == current_user.colegio_id,
-        Alerta.tipo == "IMPRESION_OBSERVADOR",
+        Alerta.tipo.in_(["IMPRESION_OBSERVADOR", "IMPRESION_CITACION"]),
+        Alerta.activa == True,
         Alerta.atendida == False
     ).order_by(Alerta.fecha_creacion.desc()).all()
 
-    return render_template("secretaria/alertas_impresion.html", alertas=alertas)
+    from app.routes.colegio_routes import _enriquecer_alerta_impresion
+    for alerta in alertas:
+        _enriquecer_alerta_impresion(alerta)
+
+    return render_template(
+        "colegio/alertas_impresion.html",
+        alertas=alertas,
+        layout="secretaria/secretaria_base.html"
+    )
 
 
 @secretaria_bp.route("/alerta/<int:alerta_id>/atender", methods=["POST"])

@@ -25,11 +25,19 @@
 
         <!-- Encabezado -->
         <div class="sidebar-header">
-            <h2>
-                <i class="bi bi-person-workspace"></i>
-                {{ docente.nombre if docente else 'Docente' }}
-            </h2>
-            <p>Panel Docente</p>
+            <div class="d-flex align-items-center gap-2">
+                <div class="d-flex align-items-center justify-content-center bg-white rounded" style="width:40px;height:40px;overflow:hidden;flex:0 0 40px;">
+                    {% if colegio_escudo_url %}
+                    <img src="{{ colegio_escudo_url }}" alt="Escudo" style="max-width:100%;max-height:100%;object-fit:contain;">
+                    {% else %}
+                    <i class="bi bi-person-workspace text-primary"></i>
+                    {% endif %}
+                </div>
+                <div style="min-width:0;">
+                    <h2 style="margin:0; font-size:1rem; line-height:1.2;">{{ docente.nombre if docente else 'Docente' }}</h2>
+                    <p style="margin:0; font-size:.8rem;">{{ colegio_actual.nombre if colegio_actual else 'Panel Docente' }}</p>
+                </div>
+            </div>
         </div>
 
         <!-- Menú -->
@@ -111,31 +119,36 @@
             </li>
 
 
-            <!-- Observador -->
-            <li class="menu-item">
-                <a href="{{ url_for('docente.observador') }}"
-                   class="menu-link {% if request.endpoint == 'docente.observador' %}active{% endif %}">
-                    <i class="bi bi-eye-fill"></i>
-                    Observador
+            <!-- Convivencia -->
+            <li class="menu-item has-submenu">
+                <a href="#convivenciaSubmenuDocente" class="menu-link" data-bs-toggle="collapse" aria-expanded="{% if request.endpoint in ['docente.observador', 'docente.citaciones', 'docente.formato_citacion', 'colegio.citaciones', 'colegio.formato_citacion', 'alertas.index'] %}true{% else %}false{% endif %}">
+                    <i class="bi bi-heart-fill"></i>
+                    Convivencia
+                    <i class="bi bi-chevron-down ms-auto"></i>
                 </a>
-            </li>
-
-                <!-- Citaciones -->
-            <li class="menu-item">
-                <a href="{{ url_for('docente.citaciones') }}"
-                   class="menu-link {% if request.endpoint == 'docente.citaciones' %}active{% endif %}">
-                    <i class="bi bi-calendar-event-fill"></i>
-                    Citaciones
-                </a>
-            </li>
-
-            <!-- ✅ Alertas de Convivencia (NUEVO) -->
-            <li class="menu-item">
-                <a href="{{ url_for('alertas.index') }}"
-                   class="menu-link {% if request.endpoint == 'alertas.index' %}active{% endif %}">
-                    <i class="bi bi-exclamation-triangle-fill"></i>
-                    Alertas de Convivencia
-                </a>
+                <ul class="collapse sub-menu {% if request.endpoint in ['docente.observador', 'docente.citaciones', 'docente.formato_citacion', 'colegio.citaciones', 'colegio.formato_citacion', 'alertas.index'] %}show{% endif %}" id="convivenciaSubmenuDocente">
+                    <li class="menu-item">
+                        <a href="{{ url_for('docente.observador') }}"
+                           class="menu-link {% if request.endpoint == 'docente.observador' %}active{% endif %}">
+                            <i class="bi bi-eye-fill me-1"></i>
+                            Observador
+                        </a>
+                    </li>
+                    <li class="menu-item">
+                        <a href="{{ url_for('alertas.index') }}"
+                           class="menu-link {% if request.endpoint == 'alertas.index' %}active{% endif %}">
+                            <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                            Alertas
+                        </a>
+                    </li>
+                    <li class="menu-item">
+                        <a href="{{ url_for('docente.citaciones') }}"
+                           class="menu-link {% if request.endpoint in ['docente.citaciones', 'docente.formato_citacion', 'colegio.citaciones', 'colegio.formato_citacion'] %}active{% endif %}">
+                            <i class="bi bi-calendar-event-fill me-1"></i>
+                            Citaciones
+                        </a>
+                    </li>
+                </ul>
             </li>
 
 
@@ -180,11 +193,20 @@
         <!-- Header -->
         <header class="colegio-header">
 
-            <h1>
-                {% block docente_page_title %}
-                Dashboard Docente
-                {% endblock %}
-            </h1>
+            <div class="d-flex align-items-center gap-2">
+                <div class="d-flex align-items-center justify-content-center bg-white border rounded" style="width:36px;height:36px;overflow:hidden;flex:0 0 36px;">
+                    {% if colegio_escudo_url %}
+                    <img src="{{ colegio_escudo_url }}" alt="Escudo" style="max-width:100%;max-height:100%;object-fit:contain;">
+                    {% else %}
+                    <i class="bi bi-building text-muted"></i>
+                    {% endif %}
+                </div>
+                <h1 class="mb-0">
+                    {% block colegio_page_title %}{% block docente_page_title %}
+                    Dashboard Docente
+                    {% endblock %}{% endblock %}
+                </h1>
+            </div>
 
             <div class="user-info">
                 <i class="bi bi-person-circle"></i>
@@ -211,8 +233,8 @@
             {% endif %}
             {% endwith %}
 
-            {% block docente_content %}
-            {% endblock %}
+            {% block colegio_content %}{% block docente_content %}
+            {% endblock %}{% endblock %}
 
         </div>
 

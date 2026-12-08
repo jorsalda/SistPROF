@@ -36,6 +36,7 @@
                 </div>
                 <div class="card-body">
                     <form method="POST" action="{{ url_for('colegio.guardar_configuracion_escalamiento') }}" class="d-flex flex-column h-100">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                         <input type="hidden" name="tipo_origen" value="{{ origen }}">
 
                         <div class="mb-3">
@@ -68,6 +69,13 @@
                                 </option>
                                 {% endfor %}
                             </select>
+                        </div>
+
+                        <div class="form-check mb-2">
+                            <input class="form-check-input" type="checkbox" name="generar_citacion" id="generar_citacion_{{ loop.index }}" value="1" {% if config_item and config_item.generar_citacion %}checked{% endif %}>
+                            <label class="form-check-label small" for="generar_citacion_{{ loop.index }}">
+                                Generar citación al acudiente al cumplir esta regla
+                            </label>
                         </div>
 
                         <div class="mt-auto pt-3">
@@ -103,6 +111,7 @@
                             <th><i class="bi bi-tag"></i> Tipo Origen</th>
                             <th><i class="bi bi-sort-numeric-down"></i> Cantidad</th>
                             <th><i class="bi bi-arrow-right"></i> Escala a</th>
+                            <th><i class="bi bi-envelope"></i> Citación</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -111,10 +120,11 @@
                             <td><span class="badge bg-secondary">{{ config.tipo_origen }}</span></td>
                             <td><span class="fw-bold">{{ config.cantidad }}</span> faltas</td>
                             <td><span class="badge bg-primary">{{ config.tipo_destino }}</span></td>
+                            <td>{% if config.generar_citacion %}<span class="badge bg-success">Sí</span>{% else %}<span class="badge bg-secondary">No</span>{% endif %}</td>
                         </tr>
                         {% else %}
                         <tr>
-                            <td colspan="3" class="text-center py-4 text-muted">
+                            <td colspan="4" class="text-center py-4 text-muted">
                                 <i class="bi bi-inbox fs-1 d-block mb-2"></i>
                                 No hay configuraciones de escalamiento
                             </td>

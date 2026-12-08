@@ -17,6 +17,9 @@ class Colegio(db.Model):
     activa_recuperacion = db.Column(db.Boolean, default=False, nullable=False)
     nota_minima_recuperacion = db.Column(db.Numeric(4, 2), default=3.0, nullable=True)
 
+    # Escudo institucional (ruta relativa dentro de static/, ej: uploads/colegios/1/escudo.png)
+    escudo_path = db.Column(db.String(255), nullable=True)
+
     # ========== RELACIONES ==========
 
     # Usuarios

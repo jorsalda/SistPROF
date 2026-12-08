@@ -24,17 +24,28 @@
         .logo-cell {
             width: 15%;
             text-align: center;
+            vertical-align: middle;
+            padding: 6px;
+        }
+        .logo-cell img {
+            max-width: 75px;
+            max-height: 75px;
+            object-fit: contain;
+            display: block;
+            margin: 0 auto;
         }
         .title-cell {
             width: 70%;
             text-align: center;
             font-weight: bold;
             font-size: 16px;
+            vertical-align: middle;
         }
         .code-cell {
             width: 15%;
             text-align: center;
             font-size: 10px;
+            vertical-align: middle;
         }
         .section-title {
             background-color: #e8f4f8;
@@ -81,16 +92,26 @@
     <!-- ENCABEZADO INSTITUCIONAL -->
     <table class="header-table">
         <tr>
-            <td class="logo-cell">
-                <div style="font-size: 10px; font-weight: bold;">ESCUDO<br>MEDELLÍN</div>
+            <td class="logo-cell" rowspan="2">
+                {% if escudo_pdf_src %}
+                <img src="{{ escudo_pdf_src }}" alt="Escudo institucional">
+                {% elif colegio and colegio.escudo_path %}
+                <img src="{{ url_for('static', filename=colegio.escudo_path, _external=True) }}" alt="Escudo institucional">
+                {% else %}
+                <div style="font-size: 10px; font-weight: bold; border:1px solid #000; padding:8px 4px; display:inline-block; line-height:1.2;">ESCUDO<br>INSTITUCIÓN</div>
+                {% endif %}
             </td>
             <td class="title-cell">
-                INSTITUCIÓN EDUCATIVA JUAN DE DIOS CARVAJAL<br>
-                <span style="font-size: 14px; font-weight: normal;">SOLICITUD DE PERMISO</span>
+                {{ colegio.nombre if colegio else (permiso.colegio.nombre if permiso and permiso.colegio else 'INSTITUCIÓN EDUCATIVA') }}
             </td>
-            <td class="code-cell">
+            <td class="code-cell" rowspan="2">
                 Código: FD 21<br>
                 13-05-2015
+            </td>
+        </tr>
+        <tr>
+            <td class="title-cell" style="font-size: 14px; font-weight: normal;">
+                SOLICITUD DE PERMISO
             </td>
         </tr>
     </table>

@@ -72,14 +72,18 @@
             <div class="planilla-container">
                 <table class="planilla-table" style="margin-bottom: 0;">
                     <tr>
-                        <td rowspan="2" class="header-logo">
-                            <div style="border: 1px solid #000; padding: 6px; display: inline-block; font-size: 10px; line-height: 1.2;">ESCUDO<br>INSTITUCIÓN</div>
+                        <td rowspan="2" class="header-logo" style="vertical-align:middle; height:95px;">
+                            {% if colegio and colegio.escudo_path %}
+                            <img src="{{ url_for('static', filename=colegio.escudo_path) }}" alt="Escudo institucional" style="max-width:78px; max-height:78px; width:auto; height:auto; object-fit:contain; display:block; margin:0 auto;">
+                            {% else %}
+                            <div style="border: 1px solid #000; padding: 8px 6px; display: inline-block; font-size: 10px; line-height: 1.2;">ESCUDO<br>INSTITUCIÓN</div>
+                            {% endif %}
                         </td>
                         <td class="header-title">{{ colegio.nombre if colegio else 'INSTITUCIÓN EDUCATIVA' }}</td>
-                        <td class="header-codigo">CÓDIGO:<br>GC-PC-F01</td>
+                        <td class="header-codigo" style="vertical-align:middle;">CÓDIGO:<br>GC-PC-F01</td>
                     </tr>
                     <tr>
-                        <td class="header-title" style="font-size: 14px;">OBSERVACIONES DE CONVIVENCIA AL ESTUDIANTE</td>
+                        <td class="header-title" style="font-size: 14px; vertical-align:middle;">OBSERVACIONES DE CONVIVENCIA AL ESTUDIANTE</td>
                         <td class="header-codigo" style="vertical-align: middle; text-align: right;">
                             FECHA: <input type="date" name="fecha_observacion" id="fechaInput" class="planilla-input" style="width: auto; text-align: right;" value="{{ datetime.now().strftime('%Y-%m-%d') if datetime else '' }}" required>
                         </td>
@@ -201,7 +205,7 @@
                             <small style="font-size: 0.75rem;">{{ alerta.descripcion[:60] }}...</small>
                         </div>
                         {% if puede_resolver_alertas|default(true) %}
-                        <form method="POST" action="{{ url_for('docente.resolver_alerta', alerta_id=alerta.id) }}">
+                        <form method="POST" action="{{ url_for(resolver_alerta_endpoint|default('docente.resolver_alerta'), alerta_id=alerta.id) }}">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                             <button type="submit" class="btn btn-sm btn-outline-danger" style="font-size: 0.75rem;">Resolver</button>
                         </form>
@@ -223,42 +227,135 @@
             <div class="card-body p-0">
                 <div class="accordion accordion-flush" id="accordionNovedades">
                     {% for item in novedades_agrupadas %}
-                    <div class="accordion-item historial-estudiante" data-estudiante-id="{{ item.estudiante.id }}" style="display: none;">
-                        <h2 class="accordion-header" id="heading{{ item.estudiante.id }}">
-                            <button class="accordion-button collapsed py-2 px-3" type="button" data-bs-toggle="collapse" data-bs-target="#collapse{{ item.estudiante.id }}" aria-expanded="false">
-                                <div class="d-flex justify-content-between w-100 me-3 align-items-center">
-                                    <div><strong style="font-size: 0.9rem;">{{ item.estudiante.apellido }}, {{ item.estudiante.nombre }}</strong></div>
-                                    <div><span class="badge bg-secondary">{{ item.novedades|length }} Observaciones</span></div>
-                                </div>
-                            </button>
-                        </h2>
-                        <div id="collapse{{ item.estudiante.id }}" class="accordion-collapse collapse" data-bs-parent="#accordionNovedades">
-                            <div class="accordion-body p-0">
-                                <table class="table table-sm table-hover mb-0">
-                                    <thead class="table-light">
-                                        <tr><th class="ps-3">Fecha</th><th>Tipo</th><th>Gravedad</th><th class="pe-3">Acciones</th></tr>
-                                    </thead>
-                                    <tbody>
-                                        {% for nov in item.novedades %}
-                                        <tr>
-                                            <td class="ps-3">{{ nov.fecha.strftime('%d/%m/%Y') }}</td>
-                                            <td><span class="badge bg-secondary">{{ nov.tipo_novedad.value }}</span></td>
-                                            <td><span class="badge {% if nov.gravedad.value == 'Tipo 3' %}bg-danger {% elif nov.gravedad.value == 'Tipo 2' %}bg-warning text-dark {% else %}bg-info text-dark{% endif %}">{{ nov.gravedad.value }}</span></td>
-                                            <td class="pe-3">
-                                                <button class="btn btn-sm btn-outline-primary py-0 px-2" type="button" data-bs-toggle="modal" data-bs-target="#modalDetalle{{ nov.id }}"><i class="bi bi-eye"></i> Ver</button>
+                    <div class="historial-estudiante" data-estudiante-id="{{ item.estudiante.id }}" style="display: none;">
+                        <div class="px-3 py-2 border-bottom bg-white">
+                            <strong style="font-size: 0.9rem;">{{ item.estudiante.apellido }}, {{ item.estudiante.nombre }}</strong>
+                        </div>
+                        {% set cits = item.citaciones|default([]) %}
 
-                                                <!-- ✅ BOTÓN PDF CORREGIDO -->
-                                                <a href="{{ url_for('docente.observador_pdf', estudiante_id=item.estudiante.id, novedad_id=nov.id) }}"
+                        <!-- Acordeón individual: CITACIONES -->
+                        <div class="accordion accordion-flush border-bottom" id="accCit{{ item.estudiante.id }}">
+                            <div class="accordion-item">
+                                <h2 class="accordion-header" id="citHeading{{ item.estudiante.id }}">
+                                    <button class="accordion-button py-2 px-3 bg-light shadow-none" type="button"
+                                            data-bs-toggle="collapse"
+                                            data-bs-target="#citCollapse{{ item.estudiante.id }}"
+                                            aria-expanded="true"
+                                            aria-controls="citCollapse{{ item.estudiante.id }}">
+                                        <div class="d-flex justify-content-between w-100 me-2 align-items-center">
+                                            <small class="fw-bold text-uppercase text-muted"><i class="bi bi-envelope-paper me-1"></i>Citaciones</small>
+                                            <span class="badge bg-primary">{{ cits|length }} Cit.</span>
+                                        </div>
+                                    </button>
+                                </h2>
+                                <div id="citCollapse{{ item.estudiante.id }}" class="accordion-collapse collapse show"
+                                     aria-labelledby="citHeading{{ item.estudiante.id }}">
+                                    <div class="accordion-body p-0">
+                                        {% if cits %}
+                                        <table class="table table-sm table-hover mb-0">
+                                            <thead class="table-light">
+                                                <tr><th class="ps-3">Fecha</th><th>Tipo / Ref.</th><th>Estado</th><th class="pe-3">Acción</th></tr>
+                                            </thead>
+                                            <tbody>
+                                                {% for cit in cits %}
+                                                {% set est_cit = (cit.estado or 'PENDIENTE')|upper %}
+                                                <tr>
+                                                    <td class="ps-3">{{ cit.fecha_citacion.strftime('%d/%m/%Y %H:%M') if cit.fecha_citacion else (cit.fecha_creacion.strftime('%d/%m/%Y %H:%M') if cit.fecha_creacion else '-') }}</td>
+                                                    <td>
+                                                        <span class="badge bg-primary">Citación</span>
+                                                        <small class="text-muted">{{ cit.tipo_origen or 'MANUAL' }}{% if cit.novedad_id %} · Obs #{{ cit.novedad_id }}{% endif %}</small>
+                                                    </td>
+                                                    <td>
+                                                        {% if est_cit == 'BORRADOR' %}
+                                                            <span class="badge bg-info text-dark">Borrador</span>
+                                                        {% elif est_cit in ['PENDIENTE', 'DESPACHADA'] %}
+                                                            <span class="badge bg-warning text-dark">{{ est_cit|title }}</span>
+                                                        {% elif est_cit in ['NOTIFICADA', 'ENVIADA', 'CONFIRMADA'] %}
+                                                            <span class="badge bg-success">{{ est_cit|title }}</span>
+                                                        {% else %}
+                                                            <span class="badge bg-secondary">{{ cit.estado or 'Pendiente' }}</span>
+                                                        {% endif %}
+                                                    </td>
+                                                    <td class="pe-3">
+                                                        <a href="{{ url_for('colegio.formato_citacion', citacion_id=cit.id) }}" class="btn btn-sm btn-outline-primary py-0 px-2" title="Abrir formato de citación">
+                                                            <i class="bi bi-eye"></i> Formato
+                                                        </a>
+                                                    </td>
+                                                </tr>
+                                                {% endfor %}
+                                            </tbody>
+                                        </table>
+                                        {% else %}
+                                        <div class="px-3 py-2 text-muted"><small>Sin citaciones registradas.</small></div>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Acordeón individual: OBSERVACIONES -->
+                        <div class="accordion accordion-flush" id="accObs{{ item.estudiante.id }}">
+                            <div class="accordion-item">
+                                <h2 class="accordion-header" id="obsHeading{{ item.estudiante.id }}">
+                                    <button class="accordion-button py-2 px-3 bg-light shadow-none" type="button"
+                                            data-bs-toggle="collapse"
+                                            data-bs-target="#obsCollapse{{ item.estudiante.id }}"
+                                            aria-expanded="true"
+                                            aria-controls="obsCollapse{{ item.estudiante.id }}">
+                                        <div class="d-flex justify-content-between w-100 me-2 align-items-center">
+                                            <small class="fw-bold text-uppercase text-muted"><i class="bi bi-journal-text me-1"></i>Observaciones</small>
+                                            <span class="badge bg-secondary">{{ item.novedades|length }} Obs.</span>
+                                        </div>
+                                    </button>
+                                </h2>
+                                <div id="obsCollapse{{ item.estudiante.id }}" class="accordion-collapse collapse show"
+                                     aria-labelledby="obsHeading{{ item.estudiante.id }}">
+                                    <div class="accordion-body p-0">
+                                        <table class="table table-sm table-hover mb-0">
+                                            <thead class="table-light">
+                                                <tr><th class="ps-3">Fecha</th><th>Tipo</th><th>Gravedad</th><th class="pe-3">Acciones</th></tr>
+                                            </thead>
+                                            <tbody>
+                                                {% for nov in item.novedades %}
+                                                <tr>
+                                                    <td class="ps-3">{{ nov.fecha.strftime('%d/%m/%Y') }}</td>
+                                                    <td><span class="badge bg-secondary">{{ nov.tipo_novedad.value }}</span></td>
+                                                    <td><span class="badge {% if nov.gravedad.value == 'Tipo 3' %}bg-danger {% elif nov.gravedad.value == 'Tipo 2' %}bg-warning text-dark {% else %}bg-info text-dark{% endif %}">{{ nov.gravedad.value }}</span></td>
+                                                    <td class="pe-3">
+                                                        <button class="btn btn-sm btn-outline-primary py-0 px-2" type="button" data-bs-toggle="modal" data-bs-target="#modalDetalle{{ nov.id }}"><i class="bi bi-eye"></i> Ver</button>
+
+                                                        <a href="{{ url_for(observador_pdf_endpoint|default('docente.observador_pdf'), estudiante_id=item.estudiante.id, novedad_id=nov.id) }}"
    target="_blank"
    class="btn btn-sm btn-outline-danger py-0 px-2"
    title="Descargar PDF Oficial">
    <i class="bi bi-file-earmark-pdf"></i> PDF
 </a>
-                                            </td>
-                                        </tr>
-                                        {% endfor %}
-                                    </tbody>
-                                </table>
+                                                        {% if not nov.anulada and nov.registrada_por == current_user.id %}
+                                                        <a href="{{ url_for('colegio.editar_novedad', novedad_id=nov.id) }}" class="btn btn-sm btn-outline-secondary py-0 px-2" title="Editar observación">
+                                                            <i class="bi bi-pencil"></i>
+                                                        </a>
+                                                        <form method="POST" action="{{ url_for('colegio.anular_novedad', novedad_id=nov.id) }}" style="display:inline;" onsubmit="return confirmarAnulacionNovedad(this);">
+                                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                                                            <input type="hidden" name="motivo_anulacion" value="">
+                                                            <button type="submit" class="btn btn-sm btn-outline-dark py-0 px-2" title="Anular observación">
+                                                                <i class="bi bi-slash-circle"></i>
+                                                            </button>
+                                                        </form>
+                                                        {% endif %}
+                                                        {% if nov.anulada %}
+                                                        <span class="badge bg-dark ms-1">Anulada</span>
+                                                        {% elif nov.editada_en %}
+                                                        <span class="badge bg-warning text-dark ms-1">Editada</span>
+                                                        {% endif %}
+                                                    </td>
+                                                </tr>
+                                                {% else %}
+                                                <tr><td colspan="4" class="text-muted ps-3 py-2"><small>Sin observaciones registradas.</small></td></tr>
+                                                {% endfor %}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -287,6 +384,17 @@
                 <div><strong>Estudiante:</strong> {{ item.estudiante.nombre }} {{ item.estudiante.apellido }}</div>
                 <div><strong>Fecha:</strong> {{ nov.fecha.strftime('%d/%m/%Y') }}</div>
             </div>
+            {% if nov.anulada %}
+            <div class="alert alert-danger py-2 small">
+                <strong>ANULADA</strong>{% if nov.anulada_en %} el {{ nov.anulada_en.strftime('%d/%m/%Y %H:%M') }}{% endif %}
+                {% if nov.usuario_anulacion %} por {{ nov.usuario_anulacion.nombre }} {{ nov.usuario_anulacion.apellido }}{% endif %}.
+                {% if nov.motivo_anulacion %}<br><strong>Motivo:</strong> {{ nov.motivo_anulacion }}{% endif %}
+            </div>
+            {% elif nov.editada_en %}
+            <div class="alert alert-warning py-2 small">
+                <strong>Editada</strong> el {{ nov.editada_en.strftime('%d/%m/%Y %H:%M') }}{% if nov.usuario_edicion %} por {{ nov.usuario_edicion.nombre }} {{ nov.usuario_edicion.apellido }}{% endif %}.
+            </div>
+            {% endif %}
             <div style="white-space: pre-wrap; font-size: 0.95rem;">{{ nov.informe }}</div>
           </div>
           <div class="modal-footer bg-light">
@@ -373,13 +481,14 @@ function actualizarDatosDinamicos() {
         if (historial.getAttribute('data-estudiante-id') === estudianteId) {
             historial.style.display = 'block';
             visiblesHistorial++;
-            // Auto-abrir el acordeón
-            const btn = historial.querySelector('.accordion-button');
-            const collapse = historial.querySelector('.accordion-collapse');
-            if (btn && collapse) {
+            // Auto-abrir ambos acordeones independientes (Citaciones y Observaciones)
+            historial.querySelectorAll('.accordion-button[data-bs-target]').forEach(function(btn) {
                 btn.classList.remove('collapsed');
+                btn.setAttribute('aria-expanded', 'true');
+            });
+            historial.querySelectorAll('.accordion-collapse').forEach(function(collapse) {
                 collapse.classList.add('show');
-            }
+            });
         } else {
             historial.style.display = 'none';
         }
@@ -393,5 +502,46 @@ function actualizarDatosDinamicos() {
 }
 
 document.addEventListener('DOMContentLoaded', actualizarDatosDinamicos);
+
+// Fallback mínimo: acordeones funcionan aunque Bootstrap JS no esté disponible.
+document.addEventListener('click', function (e) {
+  const btn = e.target.closest('[data-bs-toggle="collapse"][data-bs-target]');
+  if (!btn || (window.bootstrap && window.bootstrap.Collapse)) return;
+  const selector = btn.getAttribute('data-bs-target');
+  if (!selector) return;
+  const target = document.querySelector(selector);
+  if (!target) return;
+  e.preventDefault();
+  const show = !target.classList.contains('show');
+  const parentSel = target.getAttribute('data-bs-parent');
+  if (show && parentSel) {
+    const parent = document.querySelector(parentSel);
+    if (parent) {
+      parent.querySelectorAll('.accordion-collapse.show').forEach(function (el) {
+        if (el === target) return;
+        el.classList.remove('show');
+        const b = parent.querySelector('[data-bs-target="#' + CSS.escape(el.id) + '"]');
+        if (b) { b.classList.add('collapsed'); b.setAttribute('aria-expanded', 'false'); }
+      });
+    }
+  }
+  target.classList.toggle('show', show);
+  btn.classList.toggle('collapsed', !show);
+  btn.setAttribute('aria-expanded', show ? 'true' : 'false');
+});
+</script>
+<script>
+function confirmarAnulacionNovedad(form) {
+    const motivo = prompt('Motivo de anulación (obligatorio):');
+    if (motivo === null) return false;
+    const limpio = motivo.trim();
+    if (limpio.length < 5) {
+        alert('Debes indicar un motivo de al menos 5 caracteres.');
+        return false;
+    }
+    if (!confirm('¿Confirmas anular esta observación? No se borrará físicamente, pero quedará trazada y excluida de conteos disciplinarios.')) return false;
+    form.querySelector('input[name="motivo_anulacion"]').value = limpio;
+    return true;
+}
 </script>
 {% endblock %}

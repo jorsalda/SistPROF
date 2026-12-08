@@ -11,6 +11,7 @@ import os
 import uuid
 from werkzeug.utils import secure_filename
 from sqlalchemy import or_, text
+from sqlalchemy.orm import joinedload
 from sqlalchemy import func, desc
 
 # Imports de Modelos Existentes
@@ -36,6 +37,7 @@ from app.models.configuracion_periodo import ConfiguracionPeriodo
 from app.models.nota_componente import NotaComponenteEstudiante
 from app.services.ia_service import generar_analisis_pedagogico, logger
 from app.models.colegio import Colegio
+from app.models.citacion_acudiente import CitacionAcudiente
 
 # ✅ NUEVOS IMPORTS PARA EL OBSERVADOR Y ALERTAS
 from app.models.alerta import Alerta
@@ -1624,6 +1626,22 @@ def observador():
             # Concatenar todo en el informe
             informe_completo = f"CEL: {cel}\nARTÍCULO MANUAL: {articulo_manual}\n\nSITUACIÓN:\n{informe}\n\nVERSIÓN DEL ESTUDIANTE:\n{version_estudiante}\n\nACCIONES PEDAGÓGICAS:\n{acciones}"
 
+            duplicada = Novedad.query.filter_by(
+                estudiante_id=estudiante_id,
+                tipo_novedad=TipoNovedad[tipo_novedad_str],
+                gravedad=TipoGravedad[gravedad_str],
+                informe=informe_completo,
+                fecha=fecha_obj,
+                registrada_por=current_user.id,
+            ).order_by(Novedad.id.desc()).first()
+            if duplicada:
+                cit_existente = CitacionAcudiente.query.filter_by(novedad_id=duplicada.id).order_by(CitacionAcudiente.id.desc()).first()
+                if cit_existente:
+                    flash("⚠️ Esta observación ya fue registrada. Se abrió la citación existente para revisión.", "warning")
+                    return redirect(url_for("colegio.formato_citacion", citacion_id=cit_existente.id))
+                flash("⚠️ Esta observación ya fue registrada (posible doble clic). No se duplicó.", "warning")
+                return redirect(url_for("docente.observador"))
+
             nueva_novedad = Novedad(
                 estudiante_id=estudiante_id,
                 tipo_novedad=TipoNovedad[tipo_novedad_str],
@@ -1672,7 +1690,15 @@ def observador():
                 )
                 db.session.add(alerta_impresion)
 
+            # ✅ Citación automática + alerta al superior inmediato (configurable)
+            from app.services.convivencia_service import procesar_convivencia_por_novedad
+            resumen_cit = procesar_convivencia_por_novedad(novedad=nueva_novedad, actor=current_user)
+
             db.session.commit()
+            if resumen_cit.get("citacion_ids"):
+                citacion_id = resumen_cit["citacion_ids"][0]
+                flash("✅ Observación registrada. Se generó una citación: revísala/edítala antes de despachar.", "warning")
+                return redirect(url_for("colegio.formato_citacion", citacion_id=citacion_id))
             flash("✅ Observación registrada exitosamente.", "success")
             return redirect(url_for("docente.observador"))
 
@@ -1687,15 +1713,42 @@ def observador():
         Estudiante.colegio_id == docente.colegio_id
     ).order_by(Novedad.fecha.desc()).all()
 
+    # Citaciones vinculadas (por estudiante y por novedad) para mostrarlas en el historial
+    estudiante_ids = list({n.estudiante_id for n in novedades_raw if n.estudiante_id})
+    citaciones_por_est = {}
+    if estudiante_ids:
+        citaciones_raw = CitacionAcudiente.query.filter(
+            CitacionAcudiente.estudiante_id.in_(estudiante_ids)
+        ).order_by(
+            CitacionAcudiente.fecha_citacion.desc().nullslast(),
+            CitacionAcudiente.id.desc()
+        ).all()
+        for cit in citaciones_raw:
+            citaciones_por_est.setdefault(cit.estudiante_id, []).append(cit)
+
     novedades_agrupadas = {}
     for nov in novedades_raw:
         est_id = nov.estudiante.id
         if est_id not in novedades_agrupadas:
             novedades_agrupadas[est_id] = {
                 'estudiante': nov.estudiante,
-                'novedades': []
+                'novedades': [],
+                'citaciones': citaciones_por_est.get(est_id, []),
             }
         novedades_agrupadas[est_id]['novedades'].append(nov)
+
+    # Incluir estudiantes con citaciones pero sin novedades en el listado actual (caso borde)
+    ids_en_historial = set(novedades_agrupadas.keys())
+    for est_id, cits in citaciones_por_est.items():
+        if est_id in ids_en_historial:
+            continue
+        est_obj = next((c.estudiante for c in cits if getattr(c, 'estudiante', None)), None)
+        if est_obj:
+            novedades_agrupadas[est_id] = {
+                'estudiante': est_obj,
+                'novedades': [],
+                'citaciones': cits,
+            }
 
     lista_agrupada = list(novedades_agrupadas.values())
 
@@ -1715,7 +1768,13 @@ def observador():
         novedades_agrupadas=lista_agrupada,
         alertas_activas=alertas_activas,
         tipos_novedad=[t.value for t in TipoNovedad],
-        tipos_gravedad=[g.value for g in TipoGravedad]
+        tipos_gravedad=[g.value for g in TipoGravedad],
+        layout="docentes/docente_base.html",
+        observador_endpoint="docente.observador",
+        observador_pdf_endpoint="docente.observador_pdf",
+        resolver_alerta_endpoint="docente.resolver_alerta",
+        puede_resolver_alertas=True,
+        datetime=datetime,
     )
 
 @docente_bp.route("/alerta/<int:alerta_id>/resolver", methods=["POST"])
@@ -1744,12 +1803,205 @@ def resolver_alerta(alerta_id):
     return redirect(url_for("docente.observador"))
 
 
+def _docente_citaciones_query(docente, solo_gestionables=False):
+    """Alcance docente para citaciones.
+    - Ver: estudiantes de sus grupos activos y/o citaciones registradas por el propio docente.
+    - Gestionar: solo citaciones registradas por el propio docente (o autoría de novedad se valida por objeto).
+    """
+    mis_grupos = [gm.grupo_id for gm in GrupoMateria.query.filter_by(docente_id=docente.id, activo=True).all()]
+    consulta = CitacionAcudiente.query.options(
+        joinedload(CitacionAcudiente.estudiante).joinedload(Estudiante.grupo_rel),
+        joinedload(CitacionAcudiente.acudiente),
+        joinedload(CitacionAcudiente.novedad)
+    ).join(Estudiante, CitacionAcudiente.estudiante_id == Estudiante.id).filter(
+        Estudiante.colegio_id == docente.colegio_id
+    )
+
+    condiciones = [CitacionAcudiente.registrado_por == docente.usuario_id]
+    if not solo_gestionables and mis_grupos:
+        condiciones.append(Estudiante.grupo_id.in_(mis_grupos))
+
+    consulta = consulta.filter(or_(*condiciones))
+    return consulta
+
+
 @docente_bp.route("/citaciones")
 @login_required
 def citaciones():
     if current_user.rol != 'docente':
         abort(403)
-    return render_template("docentes/citaciones.html")
+    docente = Docente.query.filter_by(usuario_id=current_user.id).first()
+    if not docente:
+        flash("No se encontró perfil de docente.", "danger")
+        return redirect(url_for("docente.dashboard"))
+
+    citaciones = _docente_citaciones_query(docente).order_by(
+        CitacionAcudiente.fecha_creacion.desc().nullslast(), CitacionAcudiente.id.desc()
+    ).all()
+
+    agrupadas = {}
+    for c in citaciones:
+        est = c.estudiante
+        est_id = est.id if est else f"sin-{c.id}"
+        if est_id not in agrupadas:
+            grupo_obj = getattr(est, 'grupo_rel', None) if est else None
+            grado = f"{grupo_obj.grado}{grupo_obj.nombre}" if grupo_obj else (getattr(est, 'grado', None) or 'Sin grado')
+            sede_nombre = est.sede.nombre if est and getattr(est, 'sede', None) else ''
+            agrupadas[est_id] = {
+                'estudiante': est,
+                'grado': grado,
+                'sede': sede_nombre,
+                'citaciones': [],
+                'pendientes': 0,
+            }
+        agrupadas[est_id]['citaciones'].append(c)
+        if (c.estado or 'PENDIENTE').upper() == 'PENDIENTE':
+            agrupadas[est_id]['pendientes'] += 1
+
+    return render_template(
+        "citaciones/lista_citaciones.html",
+        citaciones_agrupadas=list(agrupadas.values()),
+        total_citaciones=len(citaciones),
+        layout="docentes/docente_base.html",
+        docente=docente,
+        formato_endpoint='docente.formato_citacion'
+    )
+
+
+@docente_bp.route("/citaciones/<int:citacion_id>/formato")
+@login_required
+def formato_citacion(citacion_id):
+    if current_user.rol != 'docente':
+        abort(403)
+    docente = Docente.query.filter_by(usuario_id=current_user.id).first()
+    if not docente:
+        abort(403)
+
+    citacion = _docente_citaciones_query(docente, solo_gestionables=False).filter(CitacionAcudiente.id == citacion_id).first_or_404()
+    from app.routes.colegio_routes import _contexto_formato_citacion, _docente_puede_gestionar_citacion
+    puede_gestionar = _docente_puede_gestionar_citacion(docente, citacion, citacion.estudiante)
+    ctx = _contexto_formato_citacion(
+        citacion,
+        layout="docentes/docente_base.html",
+        pdf_endpoint='docente.citacion_pdf',
+        volver_url=url_for('docente.citaciones'),
+        modo_docente=True,
+        enviar_impresion_endpoint='docente.enviar_citacion_impresion' if puede_gestionar else None,
+        despachar_endpoint='docente.enviar_citacion_impresion' if puede_gestionar else None,
+        solo_lectura=not puede_gestionar,
+    )
+    ctx['docente'] = docente
+    ctx['puede_gestionar_citacion'] = puede_gestionar
+    return render_template("citaciones/formato_citacion.html", **ctx)
+
+
+@docente_bp.route("/citaciones/<int:citacion_id>/enviar-impresion", methods=["POST"])
+@login_required
+def enviar_citacion_impresion(citacion_id):
+    if current_user.rol != 'docente':
+        abort(403)
+    docente = Docente.query.filter_by(usuario_id=current_user.id).first()
+    if not docente:
+        abort(403)
+
+    # Solo autor/generador puede despachar (docente relacionado: solo lectura)
+    citacion = _docente_citaciones_query(docente, solo_gestionables=True).filter(CitacionAcudiente.id == citacion_id).first_or_404()
+    estudiante = citacion.estudiante
+    from app.routes.colegio_routes import (
+        _extraer_campos_formato_citacion, _guardar_citacion_form_payload, _crear_alerta_impresion_citacion,
+        _resolver_acudiente_citacion, _parse_citacion_form_payload
+    )
+    from app.services.citacion_notifier import enviar_citacion_por_correo
+
+    campos = _extraer_campos_formato_citacion(request.form)
+    if campos.get("fecha_cita_dt"):
+        citacion.fecha_citacion = campos["fecha_cita_dt"]
+    # Guardar siempre payload editable (incluye día y firma de quien cita)
+    _guardar_citacion_form_payload(citacion, {
+        "codigo": campos["codigo"],
+        "fecha_emision_raw": campos["fecha_emision_raw"],
+        "fecha_cita_raw": campos["fecha_cita_raw"],
+        "dia_citacion_fecha_raw": campos.get("dia_citacion_fecha_raw", ""),
+        "dia_citacion": campos.get("dia_citacion", ""),
+        "estudiante_nombre": campos["estudiante_nombre"],
+        "grado_nombre": campos["grado_nombre"],
+        "acudiente_nombre": campos["acudiente_nombre"],
+        "descripcion": campos["descripcion"],
+        "quien_cita_nombre": campos.get("quien_cita_nombre", ""),
+    })
+
+    _, creada = _crear_alerta_impresion_citacion(citacion, estudiante)
+    estado_prev = (citacion.estado or '').upper()
+    if estado_prev in ('BORRADOR', 'PENDIENTE', '', 'PENDIENTE_ENVIO'):
+        citacion.estado = 'DESPACHADA'
+    db.session.commit()
+
+    acudiente = _resolver_acudiente_citacion(citacion)
+    payload = _parse_citacion_form_payload(citacion) or {}
+    if not payload.get('fecha_cita'):
+        payload['fecha_cita'] = campos.get('fecha_cita') or (citacion.fecha_citacion.strftime('%d/%m/%Y %H:%M') if citacion.fecha_citacion else '')
+    if not payload.get('fecha_emision'):
+        payload['fecha_emision'] = campos.get('fecha_emision')
+    if not payload.get('dia_citacion_fecha_raw'):
+        payload['dia_citacion_fecha_raw'] = campos.get('dia_citacion_fecha_raw') or ''
+    if not payload.get('dia_citacion'):
+        try:
+            from app.routes.colegio_routes import _dia_semana_es, _nombre_quien_cita, _parse_fecha_date_raw
+        except Exception:
+            _dia_semana_es = lambda dt: ''
+            _nombre_quien_cita = lambda c: ''
+            _parse_fecha_date_raw = lambda v: None
+        base_dt = _parse_fecha_date_raw(payload.get('dia_citacion_fecha_raw')) or citacion.fecha_citacion
+        payload['dia_citacion'] = campos.get('dia_citacion') or _dia_semana_es(base_dt)
+    try:
+        from app.routes.colegio_routes import _nombre_quien_cita, _limpiar_texto_firma
+    except Exception:
+        _nombre_quien_cita = lambda c: ''
+        _limpiar_texto_firma = lambda v, max_len=120: (v or '').strip()[:max_len]
+    payload['quien_cita_nombre'] = _limpiar_texto_firma(payload.get('quien_cita_nombre'), max_len=120) or _limpiar_texto_firma(campos.get('quien_cita_nombre'), max_len=120) or _nombre_quien_cita(citacion)
+    payload['acudiente_nombre'] = _limpiar_texto_firma(payload.get('acudiente_nombre'), max_len=180) or _limpiar_texto_firma(campos.get('acudiente_nombre'), max_len=180)
+    payload['estudiante_nombre'] = _limpiar_texto_firma(payload.get('estudiante_nombre'), max_len=180) or _limpiar_texto_firma(campos.get('estudiante_nombre'), max_len=180)
+    resultado_correo = None
+    try:
+        resultado_correo = enviar_citacion_por_correo(
+            citacion=citacion,
+            colegio=estudiante.colegio,
+            estudiante=estudiante,
+            acudiente=acudiente,
+            payload=payload,
+        )
+        if resultado_correo.get('success'):
+            citacion.estado = 'NOTIFICADA'
+            citacion.fecha_notificacion = datetime.utcnow()
+            db.session.commit()
+        elif resultado_correo.get('skipped'):
+            db.session.commit()
+        else:
+            db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        resultado_correo = {'success': False, 'error': str(e)}
+
+    if creada:
+        flash("✅ Citación guardada y enviada a impresión.", "success")
+    else:
+        flash("✅ Citación guardada. Ya existía una solicitud de impresión pendiente.", "info")
+    if resultado_correo:
+        if resultado_correo.get('success'):
+            flash(f"📧 Correo enviado al acudiente ({resultado_correo.get('email')}).", "success")
+        elif resultado_correo.get('skipped') or resultado_correo.get('dev_mode'):
+            msg = resultado_correo.get('error') or 'sin correo/configuración de envío'
+            flash(f"⚠️ Citación despachada. No se envió email: {msg}.", "warning")
+        else:
+            flash(f"⚠️ Citación despachada, pero falló el envío de correo: {resultado_correo.get('error','error desconocido')}", "warning")
+    return redirect(url_for('docente.citaciones'))
+
+
+@docente_bp.route("/citaciones/<int:citacion_id>/pdf", methods=["POST"])
+@login_required
+def citacion_pdf(citacion_id):
+    # Docente no descarga PDF directo: solo envía a impresión
+    return redirect(url_for('docente.formato_citacion', citacion_id=citacion_id))
 
 
 
@@ -1787,9 +2039,24 @@ def imprimir_permiso_docente(id):
     rect_seg_ape = getattr(u, 'segundo_apellido', None) or ""
     firma_rect = f"{rect_nom} {rect_seg_nom} {rect_ape} {rect_seg_ape}".strip() or "Rector (a)"
 
+    colegio = getattr(permiso, 'colegio', None) or getattr(d, 'colegio', None) or Colegio.query.get(getattr(d, 'colegio_id', None))
+    escudo_pdf_src = None
+    if colegio and getattr(colegio, 'escudo_path', None):
+        try:
+            from app.routes.colegio_routes import _escudo_abs_path
+            abs_p = _escudo_abs_path(colegio.escudo_path)
+            if abs_p and os.path.exists(abs_p):
+                from pathlib import Path
+                escudo_pdf_src = Path(abs_p).as_uri()
+        except Exception:
+            escudo_pdf_src = None
+
     return render_template(
         "docentes/planilla_permiso_pdf.html",
         permiso=permiso,
+        docente=d,
+        colegio=colegio,
+        escudo_pdf_src=escudo_pdf_src,
         # Pasar variables simples y limpias
         sol_nombre=sol_nombre,
         sol_seg_nom=sol_seg_nom,
@@ -2511,6 +2778,17 @@ def observador_pdf(estudiante_id):
             acciones = buscar_y_extraer("ACCIONES:", cortes_comunes)
 
     # 6. Renderizar
+    escudo_pdf_src = None
+    if colegio and getattr(colegio, 'escudo_path', None):
+        try:
+            from app.routes.colegio_routes import _escudo_abs_path
+            abs_p = _escudo_abs_path(colegio.escudo_path)
+            if abs_p and os.path.exists(abs_p):
+                from pathlib import Path
+                escudo_pdf_src = Path(abs_p).as_uri()
+        except Exception:
+            escudo_pdf_src = None
+
     html_content = render_template(
         "pdf/observacion_pdf.html",
         estudiante=estudiante,
@@ -2523,7 +2801,8 @@ def observador_pdf(estudiante_id):
         situacion=situacion,
         version_estudiante=version_estudiante,
         acciones=acciones,
-        datetime=datetime
+        datetime=datetime,
+        escudo_pdf_src=escudo_pdf_src,
     )
 
     pdf = HTML(string=html_content, base_url=request.url_root).write_pdf()

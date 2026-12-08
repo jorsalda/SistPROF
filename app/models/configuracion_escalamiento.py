@@ -21,6 +21,14 @@ class ConfiguracionEscalamiento(db.Model):
         nullable=False
     )
 
+    # Si se genera citación al acudiente cuando se cumple esta regla
+    generar_citacion = db.Column(
+        db.Boolean,
+        nullable=False,
+        default=False,
+        server_default=db.text('false')
+    )
+
     colegio_id = db.Column(
         db.Integer,
         db.ForeignKey("colegios.id", ondelete="CASCADE"),

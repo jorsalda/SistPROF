@@ -26,6 +26,7 @@
                 </div>
                 <div class="card-body">
                     <form method="POST" action="{{ url_for('colegio.guardar_configuracion_disciplina') }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                         <div class="mb-4">
                             <label class="form-label fw-semibold">
                                 <i class="bi bi-calendar"></i> Días de prescripción
@@ -48,6 +49,26 @@
 
                         <div class="mb-4">
                             <label class="form-label fw-semibold">
+                                <i class="bi bi-1-circle"></i> Máximo Tipo 1 (umbral conversión a Tipo 2)
+                            </label>
+                            <div class="input-group">
+                                <span class="input-group-text bg-light border-end-0">
+                                    <i class="bi bi-exclamation-circle text-info"></i>
+                                </span>
+                                <input type="number"
+                                       name="max_tipo1"
+                                       class="form-control form-control-lg bg-light border-start-0"
+                                       value="{{ config.max_tipo1 or 3 }}"
+                                       min="1" max="20" required>
+                                <span class="input-group-text bg-light">faltas</span>
+                            </div>
+                            <div class="form-text text-muted mt-2">
+                                <i class="bi bi-info-circle"></i> Cantidad de faltas Tipo 1 (vigentes por prescripción) que dispara la regla de conversión/escalamiento a Tipo 2.
+                            </div>
+                        </div>
+
+                        <div class="mb-4">
+                            <label class="form-label fw-semibold">
                                 <i class="bi bi-arrow-up-circle"></i> Máximo Tipo 2
                             </label>
                             <div class="input-group">
@@ -64,6 +85,68 @@
                             <div class="form-text text-muted mt-2">
                                 <i class="bi bi-info-circle"></i> Cantidad de faltas Tipo 2 que convierten automáticamente a Tipo 3.
                             </div>
+                        </div>
+
+                        <hr class="my-3">
+                        <h6 class="fw-bold mb-3"><i class="bi bi-envelope-paper text-primary"></i> Citación automática al acudiente</h6>
+
+                        <div class="form-check mb-2">
+                            <input class="form-check-input" type="checkbox" name="citar_conversion_tipo1_tipo2" id="citar_conversion_tipo1_tipo2" value="1" {% if config.citar_conversion_tipo1_tipo2 %}checked{% endif %}>
+                            <label class="form-check-label" for="citar_conversion_tipo1_tipo2">
+                                Citar acudiente cuando faltas <strong>Tipo 1</strong> escalen/conviertan a <strong>Tipo 2</strong> (al cumplir umbral y dentro de prescripción).
+                            </label>
+                        </div>
+                        <div class="form-check mb-2">
+                            <input class="form-check-input" type="checkbox" name="citar_tipo2" id="citar_tipo2" value="1" {% if config.citar_tipo2 %}checked{% endif %}>
+                            <label class="form-check-label" for="citar_tipo2">
+                                Citar acudiente cuando se registre una falta <strong>Tipo 2</strong> por sí sola.
+                            </label>
+                        </div>
+                        <div class="form-check mb-3">
+                            <input class="form-check-input" type="checkbox" name="citar_tipo3" id="citar_tipo3" value="1" {% if config.citar_tipo3 %}checked{% endif %}>
+                            <label class="form-check-label" for="citar_tipo3">
+                                Citar acudiente de una vez al registrar una falta <strong>Tipo 3</strong>.
+                            </label>
+                        </div>
+
+                        <hr class="my-3">
+                        <h6 class="fw-bold mb-3"><i class="bi bi-clock-history text-warning"></i> Llegadas tarde (observador)</h6>
+
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">
+                                <i class="bi bi-alarm"></i> Umbral de llegadas tarde
+                            </label>
+                            <div class="input-group">
+                                <span class="input-group-text bg-light border-end-0">
+                                    <i class="bi bi-hourglass-split text-muted"></i>
+                                </span>
+                                <input type="number"
+                                       name="max_llegadas_tarde"
+                                       class="form-control bg-light border-start-0"
+                                       value="{{ config.max_llegadas_tarde or 3 }}"
+                                       min="1" max="30" required>
+                                <span class="input-group-text bg-light">llegadas</span>
+                            </div>
+                            <div class="form-text text-muted mt-2">
+                                <i class="bi bi-info-circle"></i> Se cuentan novedades tipo <strong>LLEGADA_TARDE</strong> vigentes dentro de los días de prescripción.
+                            </div>
+                        </div>
+
+                        <div class="form-check mb-2">
+                            <input class="form-check-input" type="checkbox" name="citar_llegada_tarde_umbral" id="citar_llegada_tarde_umbral" value="1" {% if config.citar_llegada_tarde_umbral %}checked{% endif %}>
+                            <label class="form-check-label" for="citar_llegada_tarde_umbral">
+                                Citar acudiente al cumplir el <strong>umbral de llegadas tarde</strong>.
+                            </label>
+                        </div>
+                        <div class="form-check mb-3">
+                            <input class="form-check-input" type="checkbox" name="citar_cada_llegada_tarde" id="citar_cada_llegada_tarde" value="1" {% if config.citar_cada_llegada_tarde %}checked{% endif %}>
+                            <label class="form-check-label" for="citar_cada_llegada_tarde">
+                                Citar acudiente en <strong>cada llegada tarde</strong> registrada.
+                            </label>
+                        </div>
+
+                        <div class="form-text text-muted mb-3">
+                            <i class="bi bi-info-circle"></i> Al generarse la citación, también se crea una alerta al superior inmediato (docente → coordinador de sede; coordinador → administrador). La llegada tarde aplica por el tipo de novedad, sin depender de Tipo 3.
                         </div>
 
                         <hr class="my-4">
@@ -100,17 +183,48 @@
                         </div>
                         <div class="list-group-item bg-transparent d-flex justify-content-between align-items-center px-0">
                             <div>
+                                <i class="bi bi-1-circle text-info"></i>
+                                <span class="fw-semibold">Máximo faltas Tipo 1</span>
+                            </div>
+                            <span class="badge bg-info text-dark rounded-pill px-3 py-2">{{ config.max_tipo1 or 3 }} faltas</span>
+                        </div>
+                        <div class="list-group-item bg-transparent d-flex justify-content-between align-items-center px-0">
+                            <div>
                                 <i class="bi bi-arrow-up-circle text-warning"></i>
                                 <span class="fw-semibold">Máximo faltas Tipo 2</span>
                             </div>
                             <span class="badge bg-warning text-dark rounded-pill px-3 py-2">{{ config.max_tipo2 }} faltas</span>
+                        </div>
+                        <div class="list-group-item bg-transparent d-flex justify-content-between align-items-center px-0">
+                            <div><span class="fw-semibold">Citar Tipo 1 → Tipo 2</span></div>
+                            <span class="badge {{ 'bg-success' if config.citar_conversion_tipo1_tipo2 else 'bg-secondary' }} rounded-pill px-3 py-2">{{ 'Sí' if config.citar_conversion_tipo1_tipo2 else 'No' }}</span>
+                        </div>
+                        <div class="list-group-item bg-transparent d-flex justify-content-between align-items-center px-0">
+                            <div><span class="fw-semibold">Citar Tipo 2</span></div>
+                            <span class="badge {{ 'bg-success' if config.citar_tipo2 else 'bg-secondary' }} rounded-pill px-3 py-2">{{ 'Sí' if config.citar_tipo2 else 'No' }}</span>
+                        </div>
+                        <div class="list-group-item bg-transparent d-flex justify-content-between align-items-center px-0">
+                            <div><span class="fw-semibold">Citar Tipo 3</span></div>
+                            <span class="badge {{ 'bg-success' if config.citar_tipo3 else 'bg-secondary' }} rounded-pill px-3 py-2">{{ 'Sí' if config.citar_tipo3 else 'No' }}</span>
+                        </div>
+                        <div class="list-group-item bg-transparent d-flex justify-content-between align-items-center px-0">
+                            <div><span class="fw-semibold">Umbral llegadas tarde</span></div>
+                            <span class="badge bg-warning text-dark rounded-pill px-3 py-2">{{ config.max_llegadas_tarde or 3 }}</span>
+                        </div>
+                        <div class="list-group-item bg-transparent d-flex justify-content-between align-items-center px-0">
+                            <div><span class="fw-semibold">Citar llegada tarde (umbral)</span></div>
+                            <span class="badge {{ 'bg-success' if config.citar_llegada_tarde_umbral else 'bg-secondary' }} rounded-pill px-3 py-2">{{ 'Sí' if config.citar_llegada_tarde_umbral else 'No' }}</span>
+                        </div>
+                        <div class="list-group-item bg-transparent d-flex justify-content-between align-items-center px-0">
+                            <div><span class="fw-semibold">Citar cada llegada tarde</span></div>
+                            <span class="badge {{ 'bg-success' if config.citar_cada_llegada_tarde else 'bg-secondary' }} rounded-pill px-3 py-2">{{ 'Sí' if config.citar_cada_llegada_tarde else 'No' }}</span>
                         </div>
                     </div>
                 </div>
                 <div class="card-footer bg-transparent border-0 pb-4">
                     <div class="alert alert-success rounded-3 mb-0">
                         <i class="bi bi-check-circle-fill"></i>
-                        <strong>Regla activa:</strong> Al acumular <strong>{{ config.max_tipo2 }} faltas Tipo 2</strong>, se convierten automáticamente a <strong>Tipo 3</strong>.
+                        <strong>Reglas activas:</strong> Tipo 1→Tipo 2 cada <strong>{{ config.max_tipo1 or 3 }}</strong> (vigentes {{ config.dias_prescripcion }} días). Tipo 2→Tipo 3 cada <strong>{{ config.max_tipo2 }}</strong>. Llegadas tarde: umbral <strong>{{ config.max_llegadas_tarde or 3 }}</strong>.
                     </div>
                 </div>
             </div>

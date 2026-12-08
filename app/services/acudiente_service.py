@@ -253,7 +253,14 @@ class AcudienteService:
     def get_citaciones_pendientes(self, estudiantes_ids):
         if not estudiantes_ids:
             return []
-        citaciones = CitacionAcudiente.query.filter(CitacionAcudiente.estudiante_id.in_(estudiantes_ids)).filter(CitacionAcudiente.estado == 'pendiente').order_by(CitacionAcudiente.fecha_citacion).all()
+        citaciones = CitacionAcudiente.query.filter(
+            CitacionAcudiente.estudiante_id.in_(estudiantes_ids)
+        ).filter(
+            CitacionAcudiente.estado.in_(['PENDIENTE','pendiente'])
+        ).order_by(
+            CitacionAcudiente.fecha_citacion.asc().nullslast(),
+            CitacionAcudiente.id.asc()
+        ).all()
         estudiantes = {e.id: e.nombre for e in Estudiante.query.filter(Estudiante.id.in_(estudiantes_ids)).all()}
         result = []
         for c in citaciones:
@@ -306,7 +313,7 @@ class AcudienteService:
             citacion = CitacionAcudiente.query.get(citacion_id)
             if not citacion:
                 return {'success': False, 'error': 'Citación no encontrada'}
-            citacion.estado = 'confirmada'
+            citacion.estado = 'CONFIRMADA'
             db.session.commit()
             return {'success': True, 'mensaje': 'Citación confirmada'}
         except Exception as e:
@@ -340,7 +347,7 @@ class AcudienteService:
                 motivo=f'Solicitud de reunión: {motivo}',
                 fecha_citacion=datetime.strptime(fecha, '%Y-%m-%d'),
                 observaciones=mensaje,
-                estado='pendiente'
+                estado='PENDIENTE'
             )
             db.session.add(nueva_citacion)
             db.session.commit()
@@ -356,7 +363,7 @@ class AcudienteService:
         estudiantes_ids = [ea.estudiante_id for ea in EstudianteAcudiente.query.filter_by(acudiente_id=acudiente.id).all()]
         if not estudiantes_ids:
             return 0
-        citaciones_count = CitacionAcudiente.query.filter(CitacionAcudiente.estudiante_id.in_(estudiantes_ids)).filter(CitacionAcudiente.estado == 'pendiente').count()
+        citaciones_count = CitacionAcudiente.query.filter(CitacionAcudiente.estudiante_id.in_(estudiantes_ids)).filter(CitacionAcudiente.estado.in_(['PENDIENTE','pendiente'])).count()
         return citaciones_count
 
     def _get_nivel_desempeno(self, calificacion):

@@ -14,7 +14,7 @@ except ImportError:
 
 
 def send_notification(tipo, destinatario, asunto, html_content,
-                      citacion_id=None, token_id=None, payload_json=None):
+                      citacion_id=None, token_id=None, payload_json=None, attachments=None):
     """
     Envía una notificación por email y registra el log en la BD.
 
@@ -26,6 +26,7 @@ def send_notification(tipo, destinatario, asunto, html_content,
         citacion_id: ID de citación (si aplica)
         token_id: ID de token (si aplica)
         payload_json: Datos adicionales en formato dict
+        attachments: lista opcional de adjuntos para Resend
 
     Returns:
         dict: {'success': bool, 'log_id': int, 'error': str|None}
@@ -52,12 +53,15 @@ def send_notification(tipo, destinatario, asunto, html_content,
 
         # 2. Enviar email vía Resend
         if RESEND_ENABLED:
-            email_response = resend.Emails.send({
+            params = {
                 "from": from_email,
                 "to": destinatario,
                 "subject": asunto,
                 "html": html_content
-            })
+            }
+            if attachments:
+                params["attachments"] = attachments
+            email_response = resend.Emails.send(params)
 
             # 3. Actualizar log con éxito
             log_entry.estado = 'enviado'

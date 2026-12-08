@@ -13,8 +13,19 @@
 <div class="coordinador-container">
     <aside class="coordinador-sidebar">
         <div class="sidebar-header">
-            <h2><i class="bi bi-person-workspace"></i> Coordinación</h2>
-            <p>SistPROF</p>
+            <div class="d-flex align-items-center gap-2">
+                <div class="d-flex align-items-center justify-content-center bg-white rounded" style="width:40px;height:40px;overflow:hidden;flex:0 0 40px;">
+                    {% if colegio_escudo_url %}
+                    <img src="{{ colegio_escudo_url }}" alt="Escudo" style="max-width:100%;max-height:100%;object-fit:contain;">
+                    {% else %}
+                    <i class="bi bi-person-workspace text-primary"></i>
+                    {% endif %}
+                </div>
+                <div style="min-width:0;">
+                    <h2 style="margin:0; font-size:1rem; line-height:1.2;">Coordinación</h2>
+                    <p style="margin:0; font-size:.8rem;">{{ colegio_actual.nombre if colegio_actual else 'SistPROF' }}</p>
+                </div>
+            </div>
         </div>
 
         <ul class="sidebar-menu">
@@ -55,27 +66,26 @@
                     <i class="bi bi-clipboard-check"></i> Permisos
                 </a>
             </li>
-            <li class="menu-item">
-                <a href="{{ url_for('coordinador.observador') }}" class="menu-link {% if request.endpoint == 'coordinador.observador' %}active{% endif %}">
-                    <i class="bi bi-eye-fill"></i> Observador
-                </a>
-            </li>
-            <li class="menu-item">
-                <a href="{{ url_for('coordinador.citaciones') }}" class="menu-link {% if request.endpoint == 'coordinador.citaciones' %}active{% endif %}">
-                    <i class="bi bi-calendar-event-fill"></i> Citaciones
-                </a>
-            </li>
-
             <!-- Convivencia (CON SUBMENÚ DE ALERTAS) -->
             <li class="menu-item has-submenu">
-                <a href="#convivenciaSubmenu" class="menu-link" data-bs-toggle="collapse" aria-expanded="{% if request.endpoint in ['coordinador.convivencia', 'alertas.index', 'colegio.alertas_impresion'] %}true{% else %}false{% endif %}">
+                <a href="#convivenciaSubmenu" class="menu-link" data-bs-toggle="collapse" aria-expanded="{% if request.endpoint in ['coordinador.convivencia', 'colegio.convivencia', 'coordinador.citaciones', 'colegio.citaciones', 'alertas.index', 'colegio.alertas_impresion'] %}true{% else %}false{% endif %}">
                     <i class="bi bi-heart-fill"></i> Convivencia
                     <i class="bi bi-chevron-down ms-auto"></i>
                 </a>
-                <ul class="collapse sub-menu {% if request.endpoint in ['coordinador.convivencia', 'alertas.index', 'colegio.alertas_impresion'] %}show{% endif %}" id="convivenciaSubmenu">
+                <ul class="collapse sub-menu {% if request.endpoint in ['coordinador.convivencia', 'colegio.convivencia', 'coordinador.citaciones', 'colegio.citaciones', 'alertas.index', 'colegio.alertas_impresion'] %}show{% endif %}" id="convivenciaSubmenu">
+                    <li class="menu-item">
+                        <a href="{{ url_for('coordinador.convivencia') }}" class="menu-link {% if request.endpoint in ['coordinador.convivencia', 'colegio.convivencia'] %}active{% endif %}">
+                            <i class="bi bi-journal-check me-1"></i> Observaciones
+                        </a>
+                    </li>
+                    <li class="menu-item">
+                        <a href="{{ url_for('coordinador.citaciones') }}" class="menu-link {% if request.endpoint in ['coordinador.citaciones', 'colegio.citaciones'] %}active{% endif %}">
+                            <i class="bi bi-calendar-event-fill me-1"></i> Citaciones
+                        </a>
+                    </li>
                     <li class="menu-item">
                         <a href="{{ url_for('colegio.alertas_impresion') }}" class="menu-link {% if request.endpoint == 'colegio.alertas_impresion' %}active{% endif %}">
-                            <i class="bi bi-journal-check me-1"></i> Observaciones
+                            <i class="bi bi-printer me-1"></i> Impresión observadores
                         </a>
                     </li>
                     <li class="menu-item">
@@ -113,7 +123,16 @@
 
     <main class="coordinador-content">
         <header class="coordinador-header">
-            <h1>{% block colegio_page_title %}{% block coordinador_page_title %}Panel del Coordinador{% endblock %}{% endblock %}</h1>
+            <div class="d-flex align-items-center gap-2">
+                <div class="d-flex align-items-center justify-content-center bg-white border rounded" style="width:36px;height:36px;overflow:hidden;flex:0 0 36px;">
+                    {% if colegio_escudo_url %}
+                    <img src="{{ colegio_escudo_url }}" alt="Escudo" style="max-width:100%;max-height:100%;object-fit:contain;">
+                    {% else %}
+                    <i class="bi bi-building text-muted"></i>
+                    {% endif %}
+                </div>
+                <h1 class="mb-0">{% block colegio_page_title %}{% block coordinador_page_title %}Panel del Coordinador{% endblock %}{% endblock %}</h1>
+            </div>
             <div class="user-info"><i class="bi bi-person-circle"></i> {{ current_user.email }}</div>
         </header>
         <div class="coordinador-main-content">
