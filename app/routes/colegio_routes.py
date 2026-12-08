@@ -109,15 +109,15 @@ def _escudo_url(colegio) -> str | None:
     path = getattr(colegio, "escudo_path", None)
     if not path:
         return None
+    # Si ya es una URL completa (empieza con http), devolverla tal cual
+    if path.startswith("http://") or path.startswith("https://"):
+        return path
+    # Si es un path local, usar la lógica anterior
     abs_path = _escudo_abs_path(path)
-    if not abs_path or not os.path.exists(abs_path):
+    if not abs_path:
         return None
-    # cache-buster por mtime
-    try:
-        v = int(os.path.getmtime(abs_path))
-    except Exception:
-        v = 0
-    return url_for("static", filename=path, v=v)
+    # (El resto del código actual de _escudo_url)
+    return url_for('static', filename=path)
 
 
 def _eliminar_escudo_archivo(colegio) -> None:
@@ -130,45 +130,48 @@ def _eliminar_escudo_archivo(colegio) -> None:
 
 
 def _guardar_escudo_archivo(colegio, archivo) -> str:
-    filename = secure_filename(archivo.filename or "")
-    ext = (filename.rsplit(".", 1)[-1].lower() if "." in filename else "")
-    if ext not in ALLOWED_ESCUDO_EXTENSIONS:
-        raise ValueError("Formato no permitido. Usa PNG, JPG/JPEG o WEBP.")
+    import os
+    import uuid
+    from supabase import create_client, Client
+    from flask import current_app
 
-    mimetype = (archivo.mimetype or "").lower().strip()
-    if mimetype and mimetype not in ALLOWED_ESCUDO_MIMES:
-        raise ValueError("Tipo de archivo no permitido.")
+    # Validar extensión
+    ext = os.path.splitext(archivo.filename)[1].lower()
+    if ext not in ['.png', '.jpg', '.jpeg', '.gif', '.webp']:
+        raise ValueError("Formato de imagen no permitido. Usa PNG, JPG, JPEG, GIF o WEBP.")
 
-    # Validar tamaño real
-    archivo.stream.seek(0, os.SEEK_END)
-    size = archivo.stream.tell()
-    archivo.stream.seek(0)
-    if size <= 0:
-        raise ValueError("El archivo está vacío.")
-    if size > MAX_ESCUDO_BYTES:
+    # Validar tamaño (2 MB)
+    archivo.seek(0, os.SEEK_END)
+    size = archivo.tell()
+    archivo.seek(0)
+    if size > 2 * 1024 * 1024:
         raise ValueError("El escudo supera el tamaño máximo de 2 MB.")
 
-    # Validar cabecera de imagen básica
-    head = archivo.stream.read(16)
-    archivo.stream.seek(0)
-    is_png = head.startswith(b"\x89PNG\r\n\x1a\n")
-    is_jpg = head.startswith(b"\xff\xd8\xff")
-    is_webp = head.startswith(b"RIFF") and b"WEBP" in head[:16]
-    if not (is_png or is_jpg or is_webp):
-        raise ValueError("El archivo no parece ser una imagen válida.")
+    # Conectar a Supabase
+    supabase_url = os.environ.get("SUPABASE_URL")
+    supabase_key = os.environ.get("SUPABASE_KEY")
+    if not supabase_url or not supabase_key:
+        raise Exception("Faltan las credenciales de Supabase en el .env")
 
-    static_folder = _colegio_static_folder()
-    rel_dir = os.path.join("uploads", "colegios", str(colegio.id))
-    abs_dir = os.path.join(static_folder, rel_dir)
-    os.makedirs(abs_dir, exist_ok=True)
+    supabase: Client = create_client(supabase_url, supabase_key)
 
-    nuevo_nombre = f"escudo_{uuid.uuid4().hex[:10]}.{ext}"
-    rel_path = os.path.join(rel_dir, nuevo_nombre).replace("\\", "/")
-    abs_path = os.path.join(static_folder, rel_path)
+    # Nombre único
+    nuevo_nombre = f"escudo_{uuid.uuid4().hex[:10]}{ext}"
 
-    _eliminar_escudo_archivo(colegio)
-    archivo.save(abs_path)
-    return rel_path
+    # Leer archivo en memoria y subirlo a Supabase (bucket 'escudos')
+    contenido = archivo.read()
+    supabase.storage.from_("escudos").upload(
+        path=nuevo_nombre,
+        file=contenido,
+        file_options={"content-type": archivo.mimetype}
+    )
+
+    # Obtener URL pública
+    url_publica = supabase.storage.from_("escudos").get_public_url(nuevo_nombre)
+
+    # Guardar el nombre en el campo escudo_path (solo el nombre, no la URL completa)
+    # Pero como el código usa _escudo_url para armar la URL, guardaremos la URL directamente
+    return url_publica
 
 
 @colegio_bp.app_context_processor
