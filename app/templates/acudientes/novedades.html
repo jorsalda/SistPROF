@@ -1,10 +1,10 @@
 {% extends "acudientes/acudiente_base.html" %}
 
-{% block header_title %}Novedades{% endblock %}
+{% block header_title %}Observaciones{% endblock %}
 
 {% block content %}
 <div class="container-fluid mt-4">
-    <h2 class="fw-bold mb-4"><i class="bi bi-bell-fill text-warning"></i> Novedades</h2>
+    <h2 class="fw-bold mb-4"><i class="bi bi-bell-fill text-warning"></i> Observaciones</h2>
 
     {% for est in estudiantes %}
     <div class="card shadow-sm border-0 mb-4">
@@ -18,7 +18,8 @@
                         <th class="ps-4">Fecha</th>
                         <th>Tipo</th>
                         <th>Informe</th>
-                        <th class="pe-4">Gravedad</th>
+                        <th>Gravedad</th>
+                        <th class="pe-4 text-center">Observación</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -27,7 +28,7 @@
                         <td class="ps-4">{{ n.fecha }} <br><small class="text-muted">{{ n.hora }}</small></td>
                         <td><span class="badge bg-secondary">{{ n.tipo_novedad }}</span></td>
                         <td>{{ n.informe }}</td>
-                        <td class="pe-4">
+                        <td>
                             {% if n.gravedad == 'Tipo 3' %}
                                 <span class="badge bg-danger">Tipo 3</span>
                             {% elif n.gravedad == 'Tipo 2' %}
@@ -36,10 +37,15 @@
                                 <span class="badge bg-info text-dark">Tipo 1</span>
                             {% endif %}
                         </td>
+                        <td class="pe-4 text-center">
+                            <a href="{{ url_for('acudiente.observador_pdf', estudiante_id=n.estudiante_id, novedad_id=n.id) }}" target="_blank" class="btn btn-sm btn-outline-primary" title="Ver observación (solo lectura)">
+                                <i class="bi bi-eye"></i> Ver
+                            </a>
+                        </td>
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="4" class="text-center py-4 text-muted">No hay novedades registradas para este estudiante.</td>
+                        <td colspan="5" class="text-center py-4 text-muted">No hay novedades registradas para este estudiante.</td>
                     </tr>
                     {% endfor %}
                 </tbody>

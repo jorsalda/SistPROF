@@ -119,7 +119,6 @@
                                 <thead class="table-light">
                                     <tr>
                                         <th class="ps-4">Fecha</th>
-                                        <th>Tipo</th>
                                         <th>Descripción</th>
                                         <th>Estado</th>
                                         <th class="text-center pe-4" style="min-width: 300px;">Acción</th>
@@ -129,7 +128,6 @@
                                     {% for alerta in item.alertas %}
                                     <tr>
                                         <td class="ps-4">{{ alerta.fecha_creacion.strftime('%d/%m/%Y %H:%M') }}</td>
-                                        <td><span class="badge bg-danger">{{ alerta.tipo }}</span></td>
                                         <td>{{ alerta.descripcion }}</td>
                                         <td>
                                             {% if alerta.atendida %}

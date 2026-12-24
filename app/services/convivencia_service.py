@@ -30,7 +30,7 @@ def _obtener_config_disciplina(colegio_id: int) -> ConfiguracionDisciplinaria:
             citar_tipo2=False,
             citar_tipo3=False,
             max_llegadas_tarde=3,
-            citar_llegada_tarde_umbral=False,
+            citar_llegada_tarde_umbral=0,
             citar_cada_llegada_tarde=False,
         )
         db.session.add(config)

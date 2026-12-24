@@ -18,7 +18,8 @@
                         <th class="ps-4">Motivo</th>
                         <th>Fecha Citación</th>
                         <th>Estado</th>
-                        <th class="pe-4">Observaciones</th>
+                        <th>Observaciones</th>
+                        <th class="pe-4 text-center">PDF</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -35,11 +36,16 @@
                                 <span class="badge bg-secondary">{{ c.estado }}</span>
                             {% endif %}
                         </td>
-                        <td class="pe-4 text-muted">{{ c.observaciones or '-' }}</td>
+                        <td class="text-muted">{{ c.observaciones or '-' }}</td>
+                        <td class="pe-4 text-center">
+                            <a href="{{ url_for('acudiente.citacion_pdf', citacion_id=c.id) }}" target="_blank" class="btn btn-sm btn-outline-primary" title="Ver PDF (solo lectura)">
+                                <i class="bi bi-file-earmark-pdf"></i> Ver PDF
+                            </a>
+                        </td>
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="4" class="text-center py-4 text-muted">No hay citaciones registradas.</td>
+                        <td colspan="5" class="text-center py-4 text-muted">No hay citaciones registradas.</td>
                     </tr>
                     {% endfor %}
                 </tbody>

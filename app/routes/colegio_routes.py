@@ -116,13 +116,31 @@ def _escudo_url(colegio) -> str | None:
 
     # Si es un path local viejo (para no romper lo que ya existía)
     abs_path = _escudo_abs_path(path)
-    if not abs_path:
+    if not abs_path or not os.path.exists(abs_path):
         return None
     return url_for('static', filename=path)
 
 
+def _escudo_pdf_src(colegio) -> str | None:
+    """Fuente de escudo para PDFs (WeasyPrint): URL https pública o file:// local legacy."""
+    path = getattr(colegio, "escudo_path", None)
+    if not path:
+        return None
+    if str(path).startswith(("http://", "https://")):
+        return path
+    abs_path = _escudo_abs_path(path)
+    if abs_path and os.path.exists(abs_path):
+        from pathlib import Path
+        return Path(abs_path).resolve().as_uri()
+    return None
+
+
 def _eliminar_escudo_archivo(colegio) -> None:
-    abs_path = _escudo_abs_path(getattr(colegio, "escudo_path", None))
+    path = getattr(colegio, "escudo_path", None)
+    if not path or str(path).startswith(("http://", "https://")):
+        # Para URLs (Supabase Storage) no se borra archivo local aquí.
+        return
+    abs_path = _escudo_abs_path(path)
     if abs_path and os.path.exists(abs_path):
         try:
             os.remove(abs_path)
@@ -1373,7 +1391,10 @@ def guardar_configuracion_disciplina():
         abort(403)
     from app.models.configuracion_disciplinaria import ConfiguracionDisciplinaria
     config = ConfiguracionDisciplinaria.query.filter_by(colegio_id=current_user.colegio_id).first()
-    if config:
+    if not config:
+        flash('No se encontró la configuración disciplinaria del colegio.', 'warning')
+        return redirect(url_for('colegio.configuracion_disciplina'))
+    try:
         config.dias_prescripcion = request.form.get('dias_prescripcion', type=int)
         config.max_tipo1 = request.form.get('max_tipo1', type=int)
         config.max_tipo2 = request.form.get('max_tipo2', type=int)
@@ -1381,10 +1402,14 @@ def guardar_configuracion_disciplina():
         config.citar_tipo2 = bool(request.form.get('citar_tipo2'))
         config.citar_tipo3 = bool(request.form.get('citar_tipo3'))
         config.max_llegadas_tarde = request.form.get('max_llegadas_tarde', type=int) or 3
-        config.citar_llegada_tarde_umbral = bool(request.form.get('citar_llegada_tarde_umbral'))
+        # Columna real en BD es integer: guardar 1/0 (no boolean).
+        config.citar_llegada_tarde_umbral = 1 if request.form.get('citar_llegada_tarde_umbral') else 0
         config.citar_cada_llegada_tarde = bool(request.form.get('citar_cada_llegada_tarde'))
         db.session.commit()
         flash('Configuración guardada correctamente', 'success')
+    except Exception as e:
+        db.session.rollback()
+        flash(f'Error al guardar la configuración disciplinaria: {str(e)}', 'danger')
     return redirect(url_for('colegio.configuracion_disciplina'))
 
 
@@ -2357,13 +2382,8 @@ def citacion_pdf(citacion_id):
         descripcion = payload.get('descripcion') or _descripcion_citacion_default(citacion)
         quien_cita_nombre = _limpiar_texto_firma(payload.get('quien_cita_nombre'), max_len=120) or _nombre_quien_cita(citacion)
 
-    escudo_pdf_src = None
     colegio = estudiante.colegio
-    if colegio and getattr(colegio, 'escudo_path', None):
-        abs_p = _escudo_abs_path(colegio.escudo_path)
-        if abs_p and os.path.exists(abs_p):
-            from pathlib import Path
-            escudo_pdf_src = Path(abs_p).as_uri()
+    escudo_pdf_src = _escudo_pdf_src(colegio)
 
     dia_citacion_fecha = ''
     try:
@@ -4655,12 +4675,7 @@ def imprimir_permiso_admin(id):
     from datetime import datetime as dt
     now = dt.now()
 
-    escudo_pdf_src = None
-    if colegio and getattr(colegio, 'escudo_path', None):
-        abs_p = _escudo_abs_path(colegio.escudo_path)
-        if abs_p and os.path.exists(abs_p):
-            from pathlib import Path
-            escudo_pdf_src = Path(abs_p).as_uri()
+    escudo_pdf_src = _escudo_pdf_src(colegio)
 
     # Renderizamos la plantilla con TODAS las variables que necesita
     html_content = render_template(

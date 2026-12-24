@@ -51,11 +51,12 @@ class ConfiguracionDisciplinaria(db.Model):
         server_default=db.text('3')
     )
 
+    # Se almacena como int (1/0) por compatibilidad con la columna real en BD (integer).
     citar_llegada_tarde_umbral = db.Column(
-        db.Boolean,
+        db.Integer,
         nullable=False,
-        default=False,
-        server_default=db.text('false')
+        default=0,
+        server_default=db.text('0')
     )
 
     citar_cada_llegada_tarde = db.Column(

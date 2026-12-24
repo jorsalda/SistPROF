@@ -1,0 +1,1084 @@
+{% extends base_template %}
+
+{% block docente_page_title %}Malla Curricular{% endblock %}
+{% block colegio_page_title %}Malla Curricular{% endblock %}
+{% block coordinador_page_title %}Malla Curricular{% endblock %}
+
+{% block colegio_content %}
+{% block docente_content %}
+{% block coordinador_content %}
+<div class="container-fluid py-3">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <div>
+      <h4 class="mb-0"><i class="bi bi-table"></i> Malla Curricular</h4>
+      <small class="text-muted">Formato de malla horizontal por periodo (referencia institucional). Admin/Coordinador ven todo; jefe de área ve su área; docente solo su asignación.</small>
+    </div>
+  </div>
+
+  <form method="GET" class="card shadow-sm border-0 mb-3">
+    <div class="card-body row g-2 align-items-end">
+      <div class="col-md-2">
+        <label class="form-label">Año</label>
+        <input type="number" class="form-control" name="anio" value="{{ anio }}">
+      </div>
+      <div class="col-md-3">
+        <label class="form-label">Grupo</label>
+        <select class="form-select" name="grupo_id" onchange="this.form.submit()">
+          {% for g in grupos %}
+          <option value="{{ g.id }}" {% if grupo_sel and g.id == grupo_sel.id %}selected{% endif %}>{{ g.grado }} {{ g.nombre }} ({{ g.anio_lectivo }})</option>
+          {% endfor %}
+          {% if not grupos %}<option value="">Sin asignaciones visibles</option>{% endif %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label">Asignación (Materia / Docente)</label>
+        <select class="form-select" name="gm_id" onchange="this.form.submit()">
+          {% for gm in asignaciones_grupo %}
+          <option value="{{ gm.id }}" {% if gm_sel and gm.id == gm_sel.id %}selected{% endif %}>{{ gm.materia.nombre if gm.materia else 'Materia' }} — {{ gm.docente.nombre if gm.docente else 'Sin docente' }}</option>
+          {% endfor %}
+          {% if not asignaciones_grupo %}<option value="">Sin asignaciones</option>{% endif %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label">Periodo (hasta 5)</label>
+        <select class="form-select" name="periodo_id" onchange="this.form.submit()">
+          {% for p in periodos %}
+          {% set est = periodos_estado.get(p.id, {}) %}
+          <option value="{{ p.id }}" {% if periodo_sel and p.id == periodo_sel.id %}selected{% endif %}>
+            {{ p.nombre }} ({{ p.orden }}){% if est.get('bloqueado') %} - CONGELADO{% endif %}
+          </option>
+          {% endfor %}
+          {% if not periodos %}<option value="">Sin periodos</option>{% endif %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label">Semanas (Planeación)</label>
+        <input type="hidden" name="aplicar_semanas" value="1">
+        <div class="input-group">
+          <input type="number" min="0" max="16" class="form-control" name="planeacion_count" value="{{ planeacion_count }}" title="0 oculta/omite la sección de planeación semanal" {% if periodo_bloqueado %}disabled{% endif %}>
+          <button class="btn btn-outline-secondary" type="submit" {% if periodo_bloqueado %}disabled{% endif %}>Aplicar</button>
+        </div>
+      </div>
+    </div>
+  </form>
+
+  {% if gm_sel and periodo_sel %}
+  {% set porden = periodo_sel.orden if periodo_sel and periodo_sel.orden in [1,2,3,4,5] else ((periodo_sel.orden % 5) + 1 if periodo_sel and periodo_sel.orden else 1) %}
+  <form method="POST" action="{{ url_for('malla.guardar') }}" class="card shadow-sm border-0 mb-4 malla-tema malla-tema-p{{ porden }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="gm_id" value="{{ gm_sel.id }}">
+    <input type="hidden" name="grupo_id" value="{{ gm_sel.grupo_id }}">
+    <input type="hidden" name="periodo_id" value="{{ periodo_sel.id }}">
+    <input type="hidden" name="anio" value="{{ anio }}">
+    <input type="hidden" name="planeacion_count" id="planeacion_count_input" value="{{ planeacion_count }}">
+    <input type="hidden" name="competencias_count" id="competencias_count_input" value="{{ competencias_count }}">
+
+    <div class="card-header bg-white border-bottom malla-sticky-header">
+      <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap">
+        <div>
+          <div class="fw-bold">MALLA CURRICULAR</div>
+          <div class="small text-muted">Docente: {{ gm_sel.docente.nombre if gm_sel.docente else 'Sin docente' }} | Año lectivo {{ anio }}</div>
+        </div>
+        <div class="d-flex gap-2 align-items-center flex-wrap">
+          {% if puede_editar %}
+          <button type="button" class="btn btn-outline-secondary btn-sm" onclick="ajustarPlaneacion(-1)">- Semana</button>
+          <button type="button" class="btn btn-outline-secondary btn-sm" onclick="ajustarPlaneacion(1)">+ Semana</button>
+          <button type="button" class="btn btn-outline-secondary btn-sm" onclick="ajustarCompetencias(-1)">- Competencia</button>
+          <button type="button" class="btn btn-outline-secondary btn-sm" onclick="ajustarCompetencias(1)">+ Competencia</button>
+          <button type="submit" name="accion" value="agregar_periodo" class="btn btn-outline-secondary btn-sm"><i class="bi bi-plus-circle"></i> + Periodo</button>
+          <button type="submit" name="accion" value="guardar" class="btn btn-primary"><i class="bi bi-save"></i> Guardar periodo</button>
+          <button type="submit" name="accion" value="guardar_cerrar" class="btn btn-outline-danger" onclick="return confirm('¿Guardar y congelar este periodo? Quedará en solo lectura y se abrirá el siguiente en esta misma página.');"><i class="bi bi-lock"></i> Guardar y congelar</button>
+          {% elif periodo_bloqueado %}
+          <span class="badge bg-warning text-dark">Periodo congelado (solo lectura)</span>
+          {% else %}
+          <span class="badge bg-secondary">Solo lectura</span>
+          {% endif %}
+        </div>
+      </div>
+      <div class="malla-period-banner mt-2">
+        <span class="malla-period-pill"><span class="lbl">Área:</span> {{ gm_sel.materia.nombre if gm_sel.materia else 'Área/Materia' }}</span>
+        <span class="malla-period-pill"><span class="lbl">Grado:</span> {{ gm_sel.grupo.grado }} {{ gm_sel.grupo.nombre }}</span>
+        <span class="malla-period-pill malla-period-pill-active"><span class="lbl">Periodo:</span> {{ periodo_sel.nombre }}</span>
+        {% if periodo_bloqueado %}
+        <span class="badge bg-danger-subtle text-danger border border-danger-subtle">CONGELADO</span>
+        {% elif puede_editar %}
+        <span class="badge bg-success-subtle text-success border border-success-subtle">HABILITADO</span>
+        {% else %}
+        <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle">SOLO LECTURA</span>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card-body p-2">
+      {% if periodo_bloqueado %}
+      <div class="alert alert-warning py-2 small mb-2">
+        Periodo congelado (solo lectura). No se puede editar ni borrar.
+      </div>
+      {% endif %}
+      <div class="table-responsive">
+        <table class="table table-bordered align-middle malla-ref" style="min-width: 1900px; font-size: 12px; margin-bottom: 0;">
+          <thead class="text-center align-middle malla-thead-sticky">
+            <tr class="malla-head">
+              <th class="malla-side-header col-area" rowspan="2">ÁREA<br>GRADO<br>PERIODO</th>
+              <th class="col-competencias" rowspan="2" style="min-width:240px;">COMPETENCIAS<br><span class="fw-normal">(Referentes ministeriales)</span></th>
+              <th class="col-indicadores" rowspan="2" style="min-width:240px;">INDICADORES DE<br>DESEMPEÑO</th>
+              <th class="col-planeacion" rowspan="2" style="min-width:340px;">
+                PLANEACIÓN SEMANAL DE CLASE
+                <div class="fw-normal small">(ajustable por institución: {{ planeacion_count }} semana{{ 's' if planeacion_count != 1 else '' }})</div>
+              </th>
+              <th class="col-registro" rowspan="2" style="min-width:340px;">
+                REGISTRO PEDAGÓGICO SEMANAL
+                <div class="fw-normal small">(sincronizado con planeación: {{ planeacion_count }} semana{{ 's' if planeacion_count != 1 else '' }})</div>
+              </th>
+              <th class="col-rubrica" rowspan="2" style="min-width:240px;">RÚBRICA DE<br>EVALUACIÓN</th>
+              <th class="col-resultados" rowspan="2" style="min-width:180px;">RESULTADOS DE<br>PERÍODO</th>
+              <th class="col-apoyo" rowspan="2" style="min-width:180px;">PLAN DE APOYO</th>
+            </tr>
+          </thead>
+          <tbody id="mallaRows">
+            {% for row in filas %}
+            {% set idx = loop.index0 %}
+            <tr class="malla-data-row">
+              <td class="malla-side-cell bg-white">
+                {% if loop.first %}
+                <div class="malla-side-text">
+                  <div class="malla-side-line"><span class="lbl">ÁREA:</span> {{ (gm_sel.materia.nombre if gm_sel.materia else '') }}</div>
+                  <div class="malla-side-line"><span class="lbl">GRADO:</span> {{ gm_sel.grupo.grado }} {{ gm_sel.grupo.nombre }}</div>
+                  <div class="malla-side-line"><span class="lbl">PERIODO:</span> {{ periodo_sel.nombre }}</div>
+                </div>
+                {% endif %}
+                <input type="hidden" name="row_index" value="{{ idx }}">
+                <input type="hidden" name="rows[{{ idx }}][id]" value="{{ row.id or '' }}">
+              </td>
+
+              <td class="comp-cell">
+                <div class="comp-list">
+                  {% for c in range(competencias_count) %}
+                  <div class="comp-item border rounded p-1 mb-2 bg-white">
+                    <div class="comp-label">Competencia {{ c+1 }}</div>
+                    <div class="comp-input"><textarea class="form-control form-control-sm malla-cell" name="rows[{{ idx }}][competencia_item_{{ c+1 }}]" rows="3" {% if not puede_editar %}readonly{% endif %}>{{ row.competencia_items[c] if row.competencia_items|length > c else '' }}</textarea></div>
+                  </div>
+                  {% endfor %}
+                </div>
+              </td>
+              <td class="ind-cell">
+                <div class="comp-list">
+                  {% for c in range(competencias_count) %}
+                  <div class="comp-item border rounded p-1 mb-2 bg-white">
+                    <div class="comp-label">Indicador {{ c+1 }}</div>
+                    <div class="comp-input"><textarea class="form-control form-control-sm malla-cell" name="rows[{{ idx }}][indicador_item_{{ c+1 }}]" rows="3" {% if not puede_editar %}readonly{% endif %}>{{ row.indicador_items[c] if row.indicador_items|length > c else '' }}</textarea></div>
+                  </div>
+                  {% endfor %}
+                </div>
+              </td>
+
+              <td class="planeacion-cell">
+                {% if planeacion_count > 0 %}
+                  <div class="planeacion-list">
+                    {% for s in range(planeacion_count) %}
+                    {% set rango = row.planeacion_rangos[s] if row.planeacion_rangos|length > s else {'desde':'','hasta':''} %}
+                    <div class="planeacion-item border rounded p-1 mb-2 bg-white">
+                      <div class="planeacion-week mb-1">Semana {{ s+1 }}</div>
+                      <div class="d-flex align-items-center gap-1 mb-1 flex-wrap small">
+                        <span class="text-muted">Del</span>
+                        <input type="date" class="form-control form-control-sm malla-date" name="rows[{{ idx }}][planeacion_desde_{{ s+1 }}]" value="{{ rango.desde }}" {% if not puede_editar %}disabled{% endif %}>
+                        <span class="text-muted">al</span>
+                        <input type="date" class="form-control form-control-sm malla-date" name="rows[{{ idx }}][planeacion_hasta_{{ s+1 }}]" value="{{ rango.hasta }}" {% if not puede_editar %}disabled{% endif %}>
+                      </div>
+                      <textarea class="form-control form-control-sm malla-cell planeacion-input" name="rows[{{ idx }}][planeacion_semana_{{ s+1 }}]" rows="2" placeholder="Planeación semana {{ s+1 }}..." {% if not puede_editar %}readonly{% endif %}>{{ row.planeacion_semanas[s] if row.planeacion_semanas|length > s else '' }}</textarea>
+                    </div>
+                    {% endfor %}
+                  </div>
+                {% else %}
+                  <div class="text-muted small fst-italic p-2">La institución omitió la planeación/registro semanal para este formato/periodo.</div>
+                {% endif %}
+              </td>
+
+              <td class="registro-cell">
+                {% if planeacion_count > 0 %}
+                  <div class="planeacion-list">
+                    {% for s in range(planeacion_count) %}
+                    {% set rr = row.registro_rangos[s] if row.registro_rangos|length > s else {'desde':'','hasta':''} %}
+                    <div class="planeacion-item border rounded p-1 mb-2 bg-white">
+                      <div class="planeacion-week mb-1">Semana {{ s+1 }}</div>
+                      <div class="d-flex align-items-center gap-1 mb-1 flex-wrap small">
+                        <span class="text-muted">Del</span>
+                        <input type="date" class="form-control form-control-sm malla-date" name="rows[{{ idx }}][registro_desde_{{ s+1 }}]" value="{{ rr.desde }}" {% if not puede_editar %}disabled{% endif %}>
+                        <span class="text-muted">al</span>
+                        <input type="date" class="form-control form-control-sm malla-date" name="rows[{{ idx }}][registro_hasta_{{ s+1 }}]" value="{{ rr.hasta }}" {% if not puede_editar %}disabled{% endif %}>
+                      </div>
+                      <textarea class="form-control form-control-sm malla-cell planeacion-input" name="rows[{{ idx }}][registro_semana_{{ s+1 }}]" rows="2" placeholder="Registro pedagógico semana {{ s+1 }}..." {% if not puede_editar %}readonly{% endif %}>{{ row.registro_semanas[s] if row.registro_semanas|length > s else '' }}</textarea>
+                    </div>
+                    {% endfor %}
+                  </div>
+                {% else %}
+                  <div class="text-muted small fst-italic p-2">La institución omitió la planeación/registro semanal para este formato/periodo.</div>
+                {% endif %}
+              </td>
+
+              <td class="rubrica-cell p-1">
+                <div class="rubrica-item rubrica-superior">
+                  <div class="rubrica-label">SUPERIOR</div>
+                  <div class="rubrica-input"><textarea class="form-control form-control-sm malla-cell" name="rows[{{ idx }}][rubrica_superior]" rows="2" {% if not puede_editar %}readonly{% endif %}>{{ row.rubrica.superior }}</textarea></div>
+                </div>
+                <div class="rubrica-item rubrica-alto">
+                  <div class="rubrica-label">ALTO</div>
+                  <div class="rubrica-input"><textarea class="form-control form-control-sm malla-cell" name="rows[{{ idx }}][rubrica_alto]" rows="2" {% if not puede_editar %}readonly{% endif %}>{{ row.rubrica.alto }}</textarea></div>
+                </div>
+                <div class="rubrica-item rubrica-basico">
+                  <div class="rubrica-label">BÁSICO</div>
+                  <div class="rubrica-input"><textarea class="form-control form-control-sm malla-cell" name="rows[{{ idx }}][rubrica_basico]" rows="2" {% if not puede_editar %}readonly{% endif %}>{{ row.rubrica.basico }}</textarea></div>
+                </div>
+                <div class="rubrica-item rubrica-bajo">
+                  <div class="rubrica-label">BAJO</div>
+                  <div class="rubrica-input"><textarea class="form-control form-control-sm malla-cell" name="rows[{{ idx }}][rubrica_bajo]" rows="2" {% if not puede_editar %}readonly{% endif %}>{{ row.rubrica.bajo }}</textarea></div>
+                </div>
+              </td>
+
+              <td class="resultados-cell">
+                <div class="fill-cell">
+                  <textarea class="form-control form-control-sm malla-cell fill-textarea" name="rows[{{ idx }}][resultados_texto]" rows="10" {% if not puede_editar %}readonly{% endif %}>{{ row.resultados_texto }}</textarea>
+                </div>
+              </td>
+              <td class="plan-cell">
+                <div class="fill-cell">
+                  <textarea class="form-control form-control-sm malla-cell fill-textarea" name="rows[{{ idx }}][plan_apoyo_texto]" rows="10" {% if not puede_editar %}readonly{% endif %}>{{ row.plan_apoyo_texto }}</textarea>
+                </div>
+              </td>
+            </tr>
+            <tr class="malla-notes-row">
+              <td colspan="8" class="p-2 bg-white">
+                <input type="hidden" name="rows[{{ idx }}][notas_control]" value="{{ row.notas_control|e }}">
+                <details class="malla-notas-acordeon border rounded bg-white">
+                  <summary class="p-2 fw-semibold small malla-notas-summary">Notas / definiciones de la malla (referencia) — {{ periodo_sel.nombre }}</summary>
+                  <div class="p-2 pt-0 small malla-notas-body">
+                    <ul class="mb-0 ps-3">
+                      <li><strong>Identificación:</strong> en esta columna se registra el área, grado y período al cual corresponde la malla</li>
+                      <li><strong>Competencias:</strong> esta columna contendrá el conjunto de conocimientos, actitudes, disposiciones y habilidades (cognitivas, socio-afectivas y comunicativas), relacionadas entre sí para facilitar el desempeño flexible y con sentido de una actividad en contextos relativamente nuevos y retadores. Estas guardarán estrecha relación con lo planteado por el Ministerio de Educación en los Estándares Básicos de Aprendizaje y en las Guías orientadoras.</li>
+                      <li><strong>Indicadores de desempeño:</strong> son señales, una especie de termómetro, instrumento de estimación, un criterio, requisito o norma que sirve para identificar y valorar la bondad de una acción, es decir, el indicador ayuda a ver qué tan distante se está del logro. Estos indicadores son diseñados por cada docente en el área y grados asignados y DEBEN corresponder a las competencias planteadas para el períodon.</li>
+                      <li><strong>Planeación semanal:</strong> esta columna se subdivide en 14 celdas que contendrán la planeación semanal del docente durante el período y permitirá escribir principalmente los tres momentos esenciales de una clase (saberes previos, estrategias de enseñanza y aprendizaje y la evaluación).</li>
+                      <li><strong>Registro pedagógico semanal:</strong> semanalmente el docente escribirá los aspectos significativos de las clases desarrolladas en el grado (o grados) en el cual desempeña su actividad de enseñanza. Este registro brindará información sobre el quehacer del maestro, brindando insumos importantes para la gestión pedagógica de los planes de mejoramiento, en especial para los planes de estudio y más específicamente para mejorar el proceso enseñanza – aprendizaje en las aulas de clase de las instituciones educativas. Serán aportes valiosos extraídos de la propia práctica docente para hacerla más efectiva y de mejor calidad. Tomado de https://www.medellin.edu.co/sdm_downloads/guia-basica-para-el-manejo-de-libros-y-registros-educacion-formal/</li>
+                      <li><strong>Rúbrica de evaluación:</strong> es la medida específica del alcance de la competencia. Evidencia lo alcanzado por el estudiante en el período en relación con el indicador de desempeño. https://docentesaldia.com/2019/11/24/todo-sobre-rubricas-que-son-como-elaborarlas-y-ejemplos-editables/</li>
+                      <li><strong>Resultados del período:</strong> el docente extrae del Master 2000 los resultados obtenidos por cada GRADO al cual asiste y transcribe a la malla el porcentaje de estudiantes en cada uno de los niveles de la competencia.</li>
+                      <li><strong>Plan de apoyo:</strong> conforme a los resultados, el docente elabora las acciones que deberán desarrollar los estudiantes para alcanzar mejores desempeños según su nivel de la competencia (recuperación, nivelación y profundización).</li>
+                      <li><strong>Análisis de Resultados:</strong> Al terminar el período, cada docente realiza un análisis de los resultados obtenidos en su práctica pedagógica con el fin de identificar posibles aspectos de mejora en su práctica pedagógica o en los elementos de la malla curricular.</li>
+                    </ul>
+                  </div>
+                </details>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+
+
+
+
+
+      <div class="border rounded mt-3 bg-white">
+        <div class="p-2 border-bottom fw-semibold small d-flex justify-content-between align-items-center">
+          <span>CONTROL DE CAMBIOS</span>
+          {% if puede_editar %}
+          <div class="d-flex gap-2">
+            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="agregarFilaControl()">+ Fila</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="quitarFilaControl()">- Fila</button>
+          </div>
+          {% endif %}
+        </div>
+        <div class="table-responsive">
+          <table class="table table-bordered table-sm mb-0 small align-middle">
+            <thead class="table-light text-center">
+              <tr>
+                <th style="width:140px;">Fecha</th>
+                <th>Cambios</th>
+                <th>Responsables del cambio</th>
+                <th>Revisaron</th>
+                <th>Aprobaron</th>
+              </tr>
+            </thead>
+            <tbody id="controlRows">
+              {% for c in control_cambios_doc %}
+              {% set cidx = loop.index0 %}
+              <tr>
+                <td>
+                  <input type="hidden" name="control_index" value="{{ cidx }}">
+                  <input type="date" class="form-control form-control-sm" name="control[{{ cidx }}][fecha]" value="{{ c.fecha }}" {% if not puede_editar %}disabled{% endif %}>
+                </td>
+                <td><input type="text" class="form-control form-control-sm" name="control[{{ cidx }}][cambios]" value="{{ c.cambios }}" {% if not puede_editar %}readonly{% endif %}></td>
+                <td><input type="text" class="form-control form-control-sm" name="control[{{ cidx }}][responsables]" value="{{ c.responsables }}" {% if not puede_editar %}readonly{% endif %}></td>
+                <td><input type="text" class="form-control form-control-sm" name="control[{{ cidx }}][revisaron]" value="{{ c.revisaron }}" {% if not puede_editar %}readonly{% endif %}></td>
+                <td><input type="text" class="form-control form-control-sm" name="control[{{ cidx }}][aprobaron]" value="{{ c.aprobaron }}" {% if not puede_editar %}readonly{% endif %}></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </form>
+  {% elif not gm_sel %}
+    <div class="alert alert-info">No hay asignaciones visibles para tu rol en este colegio/año. El docente debe tener `grupo_materias` asignado; el jefe de área debe estar marcado en su área.</div>
+  {% elif not periodo_sel %}
+    <div class="alert alert-warning">No hay periodos académicos configurados para el año {{ anio }}. Configura periodos para diligenciar la malla.</div>
+  {% endif %}
+
+  {% if es_jefe_area and area_jefe_info %}
+  <div class="card shadow-sm border-0 mb-3">
+    <div class="card-header bg-light"><strong><i class="bi bi-diagram-3"></i> Mi Área Curricular (Jefe de Área)</strong></div>
+    <div class="card-body py-2">
+      {% for info in area_jefe_info %}
+      <div class="border rounded p-2 mb-2">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <div>
+            <span class="fw-semibold">{{ info.nombre }}</span>
+            <span class="badge text-bg-secondary ms-1">{{ info.asignaciones_count }} asignación(es)</span>
+          </div>
+          <div class="small text-muted">Docentes/asignaciones del área (acceso rápido)</div>
+        </div>
+        <div class="mt-2 small">
+          <span class="text-muted">Docentes del área:</span>
+          {% for d in info.docentes %}
+            <span class="badge {% if d.es_jefe %}text-bg-primary{% else %}text-bg-light border{% endif %} me-1 mb-1">{{ d.nombre }}{% if d.es_jefe %} (Jefe){% endif %}</span>
+          {% else %}
+            <span class="text-muted">Sin docentes vinculados.</span>
+          {% endfor %}
+        </div>
+        <div class="mt-2">
+          {% for d in info.docentes %}
+            <div class="small mb-1">
+              <span class="fw-semibold">{{ d.nombre }}</span>{% if d.es_jefe %} <span class="text-muted">(Jefe)</span>{% endif %}:
+              {% for a in d.accesos %}
+                <a class="btn btn-sm btn-outline-primary py-0 px-1 me-1 mb-1" href="{{ url_for('malla.index', anio=anio, grupo_id=a.grupo_id, gm_id=a.gm_id, periodo_id=(periodo_sel.id if periodo_sel else None)) }}">
+                  Abrir {{ a.grado }} · {{ a.materia_nombre }}
+                </a>
+              {% else %}
+                <span class="text-muted">Sin asignaciones visibles en esta área.</span>
+              {% endfor %}
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% if es_admin %}
+  <div class="card shadow-sm border-0">
+    <div class="card-header bg-light"><strong><i class="bi bi-person-gear"></i> Gestión de Área Curricular / Jefe de Área (admin/coordinador)</strong></div>
+    <div class="card-body">
+      <p class="small text-muted mb-3">Sin cambios de BD: usa materias activas del colegio (plan de estudios/asignaciones). El jefe y los docentes del área se guardan como permisos por usuario (con CSRF).</p>
+
+      {% if not areas %}
+        <div class="alert alert-warning small mb-0">No hay materias/áreas curriculares activas para este colegio (revise plan de estudios o asignaciones).</div>
+      {% else %}
+      <form method="GET" class="row g-2 align-items-end mb-3" id="mallaAreaSelectForm">
+        <input type="hidden" name="anio" value="{{ anio }}">
+        {% if grupo_sel %}<input type="hidden" name="grupo_id" value="{{ grupo_sel.id }}">{% endif %}
+        {% if gm_sel %}<input type="hidden" name="gm_id" value="{{ gm_sel.id }}">{% endif %}
+        {% if periodo_sel %}<input type="hidden" name="periodo_id" value="{{ periodo_sel.id }}">{% endif %}
+        <input type="hidden" name="planeacion_count" value="{{ planeacion_count }}">
+        <input type="hidden" name="competencias_count" value="{{ competencias_count }}">
+        <div class="col-md-5">
+          <label class="form-label small fw-semibold mb-1">1. Área curricular (materia)</label>
+          <select class="form-select form-select-sm" name="area_admin_id" id="areaAdminSelect" data-estado-base="{{ url_for('malla.area_estado', area_id=0)[:-1] }}">
+            {% for area in areas %}
+            <option value="{{ area.id }}" {% if area_sel_admin and area.id == area_sel_admin.id %}selected{% endif %}>{{ area.nombre }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-7">
+          <div class="small text-muted">Selecciona el área curricular y luego asigna jefe y docentes integrantes del área (1° a 11°).</div>
+        </div>
+      </form>
+
+      {% if area_sel_admin %}
+      {% set jefes_ids = jefes_por_area.get(area_sel_admin.id, []) | map(attribute='id') | list %}
+      {% set docentes_del_area = docentes_area.get(area_sel_admin.id, []) %}
+      {% set docentes_del_area_ids = docentes_del_area | map(attribute='id') | list %}
+
+      <div id="malla-area-admin-panel" data-area-id="{{ area_sel_admin.id }}">
+      <script type="application/json" id="mallaDocentesData">[{% for d in todos_docentes %}{"id": {{ d.id }}, "nombre": {{ d.nombre|tojson }}, "email": {{ (d.email or '')|tojson }}}{% if not loop.last %},{% endif %}{% endfor %}]</script>
+      <div id="malla-area-admin-msg" class="small mb-2 d-none"></div>
+      <div class="row g-3">
+        <div class="col-lg-6">
+          <div class="border rounded p-2 h-100">
+            <div class="small fw-semibold mb-2">2. Jefe de Área</div>
+            <form method="POST" action="{{ url_for('malla.asignar_jefe_area') }}" class="d-flex gap-2 flex-wrap align-items-end js-malla-area-form" data-kind="jefe-add">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="area_id" value="{{ area_sel_admin.id }}">
+              <input type="hidden" name="anio" value="{{ anio }}">
+              {% if grupo_sel %}<input type="hidden" name="grupo_id" value="{{ grupo_sel.id }}">{% endif %}
+              {% if gm_sel %}<input type="hidden" name="gm_id" value="{{ gm_sel.id }}">{% endif %}
+              {% if periodo_sel %}<input type="hidden" name="periodo_id" value="{{ periodo_sel.id }}">{% endif %}
+              <input type="hidden" name="planeacion_count" value="{{ planeacion_count }}">
+              <input type="hidden" name="competencias_count" value="{{ competencias_count }}">
+              <div class="flex-grow-1">
+                <select class="form-select form-select-sm" name="docente_id" id="jefeAreaSelect" required>
+                  <option value="" selected disabled>Seleccionar docente jefe de área...</option>
+                  {% for d in todos_docentes %}
+                    {% if d.id not in jefes_ids %}
+                    <option value="{{ d.id }}" data-nombre="{{ d.nombre|e }}" data-email="{{ (d.email or '')|e }}">{{ d.nombre }}{% if d.email %} ({{ d.email }}){% endif %}</option>
+                    {% endif %}
+                  {% endfor %}
+                </select>
+              </div>
+              <button class="btn btn-sm btn-success" type="submit">Asignar jefe</button>
+            </form>
+            <div class="mt-2">
+              <div class="small text-muted mb-1">Jefes actuales:</div>
+              <div id="jefesAreaList">
+              {% for d in jefes_por_area.get(area_sel_admin.id, []) %}
+              <form method="POST" action="{{ url_for('malla.quitar_jefe_area') }}" class="d-inline js-malla-area-form" data-kind="jefe-remove">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="area_id" value="{{ area_sel_admin.id }}">
+                <input type="hidden" name="docente_id" value="{{ d.id }}">
+                <input type="hidden" name="anio" value="{{ anio }}">
+                {% if grupo_sel %}<input type="hidden" name="grupo_id" value="{{ grupo_sel.id }}">{% endif %}
+                {% if gm_sel %}<input type="hidden" name="gm_id" value="{{ gm_sel.id }}">{% endif %}
+                {% if periodo_sel %}<input type="hidden" name="periodo_id" value="{{ periodo_sel.id }}">{% endif %}
+                <input type="hidden" name="planeacion_count" value="{{ planeacion_count }}">
+                <input type="hidden" name="competencias_count" value="{{ competencias_count }}">
+                <button class="btn btn-sm btn-outline-danger mb-1" type="submit">Quitar {{ d.nombre }}</button>
+              </form>
+              {% else %}
+                <span class="small text-muted" id="jefesAreaEmpty">Sin jefe asignado.</span>
+              {% endfor %}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-lg-6">
+          <div class="border rounded p-2 h-100">
+            <div class="small fw-semibold mb-2">3. Docentes del área (1° a 11°)</div>
+            <form method="POST" action="{{ url_for('malla.agregar_docente_area') }}" class="d-flex gap-2 flex-wrap align-items-end js-malla-area-form" data-kind="docente-add">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="area_id" value="{{ area_sel_admin.id }}">
+              <input type="hidden" name="anio" value="{{ anio }}">
+              {% if grupo_sel %}<input type="hidden" name="grupo_id" value="{{ grupo_sel.id }}">{% endif %}
+              {% if gm_sel %}<input type="hidden" name="gm_id" value="{{ gm_sel.id }}">{% endif %}
+              {% if periodo_sel %}<input type="hidden" name="periodo_id" value="{{ periodo_sel.id }}">{% endif %}
+              <input type="hidden" name="planeacion_count" value="{{ planeacion_count }}">
+              <input type="hidden" name="competencias_count" value="{{ competencias_count }}">
+              <div class="flex-grow-1">
+                <select class="form-select form-select-sm" name="docente_id" id="docenteAreaSelect" required>
+                  <option value="" selected disabled>Seleccionar docente del área...</option>
+                  {% for d in todos_docentes %}
+                    {% if d.id not in docentes_del_area_ids %}
+                    <option value="{{ d.id }}" data-nombre="{{ d.nombre|e }}" data-email="{{ (d.email or '')|e }}">{{ d.nombre }}{% if d.email %} ({{ d.email }}){% endif %}</option>
+                    {% endif %}
+                  {% endfor %}
+                </select>
+              </div>
+              <button class="btn btn-sm btn-primary" type="submit">Agregar docente</button>
+            </form>
+            <div class="mt-2">
+              <div class="small text-muted mb-1">Docentes actuales del área:</div>
+              <div id="docentesAreaList">
+              {% for d in docentes_del_area %}
+              <form method="POST" action="{{ url_for('malla.quitar_docente_area') }}" class="d-inline js-malla-area-form" data-kind="docente-remove">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="area_id" value="{{ area_sel_admin.id }}">
+                <input type="hidden" name="docente_id" value="{{ d.id }}">
+                <input type="hidden" name="anio" value="{{ anio }}">
+                {% if grupo_sel %}<input type="hidden" name="grupo_id" value="{{ grupo_sel.id }}">{% endif %}
+                {% if gm_sel %}<input type="hidden" name="gm_id" value="{{ gm_sel.id }}">{% endif %}
+                {% if periodo_sel %}<input type="hidden" name="periodo_id" value="{{ periodo_sel.id }}">{% endif %}
+                <input type="hidden" name="planeacion_count" value="{{ planeacion_count }}">
+                <input type="hidden" name="competencias_count" value="{{ competencias_count }}">
+                <button class="btn btn-sm btn-outline-secondary mb-1" type="submit">Quitar {{ d.nombre }}</button>
+              </form>
+              {% else %}
+                <span class="small text-muted" id="docentesAreaEmpty">Sin docentes vinculados al área.</span>
+              {% endfor %}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="small text-muted mt-2">Compacto por área seleccionada: usa el combo 1 para cambiar de área. Jefe y docentes mostrados corresponden al área curricular seleccionada.</div>
+      </div>
+      {% endif %}
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+<style>
+  .malla-ref th, .malla-ref td { border: 1px solid #7a7a7a !important; vertical-align: top; }
+  .malla-head th, .malla-head-sub th { font-weight: 700; color: #fff; }
+  .malla-side-header { width: 95px; min-width: 95px; text-align: center; vertical-align: middle !important; }
+  .malla-side-cell { width: 95px; min-width: 95px; vertical-align: middle !important; background: #f3f6fb; }
+  .malla-side-text {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    min-height: 320px;
+    display: inline-flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 18px;
+    text-align: left;
+    font-size: 12px;
+    line-height: 1.3;
+    padding: 8px 2px;
+  }
+  .malla-side-line .lbl { font-weight: 700; }
+  .malla-cell { font-size: 12px; min-width: 100px; border: 1px solid #ced4da; }
+  .planeacion-item { margin-bottom: 8px; }
+  .planeacion-week { font-weight: 700; margin-bottom: 2px; font-size: 12px; }
+  .planeacion-input { min-height: 48px; }
+  .malla-date { max-width: 130px; padding: 2px 4px; font-size: 11px; height: 28px; }
+  .comp-label { font-weight: 700; font-size: 11px; margin-bottom: 4px; color: #334; }
+  .comp-cell, .ind-cell { height: 1px; padding: 4px; }
+  .comp-list { height: 100%; min-height: 180px; display: flex; flex-direction: column; }
+  .comp-list .comp-item { display: flex; flex-direction: column; margin-bottom: 6px; min-height: 90px; }
+  .comp-list .comp-item:last-child { margin-bottom: 0; }
+  .comp-input { flex: 1; min-height: 0; display: flex; }
+  .comp-input textarea { height: 100% !important; min-height: 56px; resize: vertical; }
+  .malla-notes-row td { border-top: 1px dashed #999 !important; }
+
+  /* Expansión cómoda de textarea (tipo celda Excel) */
+  .malla-textarea-overlay {
+    position: fixed;
+    z-index: 2000;
+    margin: 0;
+    padding: 10px 12px;
+    font-size: 13px;
+    line-height: 1.45;
+    border: 2px solid var(--period-color, #2f6f9f);
+    border-radius: 8px;
+    box-shadow: 0 12px 30px rgba(0,0,0,.22);
+    background: #fffef8;
+    resize: both;
+    min-height: 140px;
+    outline: none;
+    box-sizing: border-box;
+  }
+  .malla-textarea-overlay[readonly] {
+    background: #f7f8fa;
+    border-color: #8a8f98;
+  }
+  .malla-ta-source-active {
+    color: transparent !important;
+    caret-color: transparent !important;
+  }
+
+  /* Acordeón notas/definiciones (colapsado por defecto, sin afectar grilla) */
+  .malla-notas-summary { cursor: pointer; list-style: none; background: #f8fafc; }
+  .malla-notas-summary::-webkit-details-marker { display: none; }
+  .malla-notas-summary::before { content: "▸"; display: inline-block; margin-right: 8px; color: #4a5568; }
+  .malla-notas-acordeon[open] .malla-notas-summary::before { content: "▾"; }
+  .malla-notas-body { border-top: 1px solid #e5e7eb; padding-top: 8px !important; }
+
+  /* Encabezado de periodo visible al hacer scroll */
+  .malla-sticky-header {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    box-shadow: 0 2px 6px rgba(0,0,0,.06);
+  }
+  .malla-period-banner {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    align-items: center;
+    background: #eef4ff;
+    border: 1px solid #cfe0ff;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 13px;
+  }
+  .malla-period-pill .lbl { font-weight: 700; color: #1f4b82; }
+
+  /* Encabezados de columnas con color y contraste */
+  .malla-head .col-area, .malla-head-sub .col-area { background: #5f6b7a !important; color:#fff !important; }
+  .malla-head .col-competencias { background: #2f6f9f !important; color:#fff !important; }
+  .malla-head .col-indicadores { background: #4f7f67 !important; color:#fff !important; }
+  .malla-head .col-planeacion { background: #d98b2b !important; color:#1f1f1f !important; }
+  .malla-head .col-planeacion .small { color:#2a2a2a !important; }
+  .malla-head .col-registro { background: #2f8f8b !important; color:#fff !important; }
+  .malla-head .col-rubrica { background: #6b6f76 !important; color:#fff !important; }
+  .malla-head .col-resultados { background: #7a5aa3 !important; color:#fff !important; }
+  .malla-head .col-apoyo { background: #3f7a57 !important; color:#fff !important; }
+
+  /* Rúbrica vertical (apilada) con etiqueta a la izquierda y cuadro al lado */
+  .rubrica-cell { min-width: 300px; background: #fcfcfc; height: 1px; }
+  .rubrica-item { display: flex; align-items: stretch; gap: 6px; border: 1px solid #d6d6d6; border-radius: 4px; padding: 4px; margin-bottom: 6px; background: #fff; min-height: 72px; }
+  .rubrica-item:last-child { margin-bottom: 0; }
+  .rubrica-label { width: 92px; min-width: 92px; font-size: 11px; font-weight: 700; padding: 6px 4px; border-radius: 3px; text-align: center; display: flex; align-items: center; justify-content: center; }
+  .rubrica-input { flex: 1; min-width: 0; display: flex; }
+  .rubrica-input textarea { min-height: 56px; height: 100%; resize: vertical; }
+  .rubrica-superior .rubrica-label { background: #4f86c6; color:#fff; }
+  .rubrica-alto .rubrica-label { background: #6aa84f; color:#fff; }
+  .rubrica-basico .rubrica-label { background: #e6b35a; color:#2b2b2b; }
+  .rubrica-bajo .rubrica-label { background: #d96c6c; color:#fff; }
+
+  /* Ajuste dinámico de alto en columnas finales */
+  .malla-data-row td.resultados-cell,
+  .malla-data-row td.plan-cell { height: 1px; padding: 4px; }
+  .fill-cell { height: 100%; min-height: 180px; display: flex; }
+  .fill-textarea { height: 100% !important; min-height: 180px; resize: vertical; }
+  .malla-data-row .rubrica-cell .rubrica-item { flex: 1 1 0; }
+
+  /* Diferenciación visual por periodo (1-5) */
+  .malla-tema { --period-color:#2f6f9f; --period-soft:#eef4ff; --period-border:#cfe0ff; --period-text:#ffffff; }
+  .malla-tema-p1 { --period-color:#2f6f9f; --period-soft:#edf4fb; --period-border:#c9dced; --period-text:#ffffff; }
+  .malla-tema-p2 { --period-color:#2f8f6b; --period-soft:#edf8f3; --period-border:#cce8d9; --period-text:#ffffff; }
+  .malla-tema-p3 { --period-color:#d98b2b; --period-soft:#fff8ec; --period-border:#f3deb8; --period-text:#2b2b2b; }
+  .malla-tema-p4 { --period-color:#7a5aa3; --period-soft:#f5f1fa; --period-border:#ddd1ee; --period-text:#ffffff; }
+  .malla-tema-p5 { --period-color:#c9655e; --period-soft:#fcf2f1; --period-border:#f1d4d1; --period-text:#ffffff; }
+
+  .malla-tema .malla-period-banner { background: var(--period-soft) !important; border-color: var(--period-border) !important; }
+  .malla-tema .malla-period-pill .lbl { color: var(--period-color) !important; }
+  .malla-tema .malla-period-pill-active {
+    background: var(--period-color);
+    color: var(--period-text);
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-weight: 700;
+  }
+  .malla-tema .malla-period-pill-active .lbl { color: var(--period-text) !important; }
+
+  .malla-tema .malla-head .col-area,
+  .malla-tema .malla-side-cell { background: var(--period-color) !important; color: var(--period-text) !important; }
+  .malla-tema .malla-side-text,
+  .malla-tema .malla-side-text .lbl { color: var(--period-text) !important; }
+  .malla-tema .malla-head .col-competencias,
+  .malla-tema .malla-head .col-indicadores,
+  .malla-tema .malla-head .col-planeacion,
+  .malla-tema .malla-head .col-registro,
+  .malla-tema .malla-head .col-rubrica,
+  .malla-tema .malla-head .col-resultados,
+  .malla-tema .malla-head .col-apoyo { box-shadow: inset 0 -4px 0 var(--period-color); }
+</style>
+
+<script>
+function _mallaUrlConConteos() {
+  const url = new URL(window.location.href);
+  const anio = document.querySelector('input[name="anio"]')?.value;
+  const grupo = document.querySelector('select[name="grupo_id"]')?.value;
+  const gm = document.querySelector('select[name="gm_id"]')?.value;
+  const periodo = document.querySelector('select[name="periodo_id"]')?.value;
+  const planeacion = document.getElementById('planeacion_count_input')?.value;
+  const comps = document.getElementById('competencias_count_input')?.value;
+  if (anio) url.searchParams.set('anio', anio);
+  if (grupo) url.searchParams.set('grupo_id', grupo);
+  if (gm) url.searchParams.set('gm_id', gm);
+  if (periodo) url.searchParams.set('periodo_id', periodo);
+  if (planeacion !== undefined) url.searchParams.set('planeacion_count', planeacion);
+  if (comps !== undefined) url.searchParams.set('competencias_count', comps);
+  return url;
+}
+
+function ajustarPlaneacion(delta) {
+  const input = document.getElementById('planeacion_count_input');
+  if (!input || input.disabled) return;
+  const current = parseInt(input.value || '0', 10);
+  const next = Math.max(0, Math.min(16, current + delta));
+  input.value = String(next);
+  const url = _mallaUrlConConteos();
+  url.searchParams.set('planeacion_count', String(next));
+  url.searchParams.set('aplicar_semanas', '1');
+  window.location.href = url.toString();
+}
+
+function ajustarCompetencias(delta) {
+  const input = document.getElementById('competencias_count_input');
+  if (!input || input.disabled) return;
+  const current = parseInt(input.value || '1', 10);
+  const next = Math.max(1, Math.min(10, current + delta));
+  input.value = String(next);
+  const url = _mallaUrlConConteos();
+  url.searchParams.set('competencias_count', String(next));
+  url.searchParams.set('aplicar_competencias', '1');
+  window.location.href = url.toString();
+}
+
+function ajustarAltosMalla() {
+  if (_mallaTaOverlay) return; // no recalcular mientras se edita en overlay
+  document.querySelectorAll('tr.malla-data-row').forEach((tr) => {
+    const td = tr.querySelector('.rubrica-cell');
+    if (!td) return;
+    const h = Math.max(td.clientHeight - 8, 220);
+
+    tr.querySelectorAll('.fill-cell').forEach((el) => { el.style.height = h + 'px'; });
+    tr.querySelectorAll('.fill-textarea').forEach((el) => { el.style.height = h + 'px'; });
+
+    const rubItems = tr.querySelectorAll('.rubrica-item');
+    if (rubItems.length) {
+      const per = Math.max(Math.floor((h - ((rubItems.length - 1) * 6)) / rubItems.length), 72);
+      rubItems.forEach((item) => {
+        item.style.minHeight = per + 'px';
+        const ta = item.querySelector('textarea');
+        if (ta) ta.style.minHeight = Math.max(per - 18, 44) + 'px';
+      });
+    }
+
+    tr.querySelectorAll('.comp-list').forEach((list) => {
+      list.style.height = h + 'px';
+      const items = list.querySelectorAll('.comp-item');
+      if (!items.length) return;
+      const per = Math.max(Math.floor((h - ((items.length - 1) * 6)) / items.length), 90);
+      items.forEach((item) => {
+        item.style.minHeight = per + 'px';
+        item.style.flex = '1 1 0';
+        const ta = item.querySelector('textarea');
+        if (ta) ta.style.minHeight = Math.max(per - 34, 48) + 'px';
+      });
+    });
+  });
+}
+window.addEventListener('load', () => { ajustarAltosMalla(); initMallaTextareaExpand(); });
+window.addEventListener('resize', ajustarAltosMalla);
+
+function agregarPeriodo() {
+  // Compatibilidad: el botón +Competencia ahora abre/agrega el siguiente periodo desde servidor.
+  const form = document.querySelector('form[action="{{ url_for('malla.guardar') }}"]');
+  if (!form) return;
+  let input = form.querySelector('input[name="accion"][data-dynamic="1"]');
+  if (!input) {
+    input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = 'accion';
+    input.setAttribute('data-dynamic', '1');
+    form.appendChild(input);
+  }
+  input.value = 'agregar_periodo';
+  form.submit();
+}
+
+function _mallaAreaMsg(text, ok) {
+  const el = document.getElementById('malla-area-admin-msg');
+  if (!el) return;
+  el.className = 'small mb-2 ' + (ok ? 'text-success' : 'text-danger');
+  el.textContent = text || '';
+  el.classList.toggle('d-none', !text);
+}
+
+function _mallaOptionLabel(d) {
+  const email = (d.email || '').trim();
+  return d.nombre + (email ? ` (${email})` : '');
+}
+
+function _syncMallaSelect(selectId, allOptions, selectedIds, placeholder) {
+  const sel = document.getElementById(selectId);
+  if (!sel) return;
+  const current = sel.value;
+  sel.innerHTML = '';
+  const ph = document.createElement('option');
+  ph.value = '';
+  ph.disabled = true;
+  ph.selected = true;
+  ph.textContent = placeholder;
+  sel.appendChild(ph);
+  allOptions.forEach(d => {
+    if (selectedIds.has(String(d.id))) return;
+    const opt = document.createElement('option');
+    opt.value = String(d.id);
+    opt.textContent = _mallaOptionLabel(d);
+    opt.dataset.nombre = d.nombre || '';
+    opt.dataset.email = d.email || '';
+    sel.appendChild(opt);
+  });
+  if (current && !selectedIds.has(String(current))) {
+    const exists = Array.from(sel.options).some(o => o.value === String(current));
+    if (exists) sel.value = String(current);
+  }
+}
+
+function _renderMallaAreaList(containerId, items, emptyText, actionUrl, kind) {
+  const box = document.getElementById(containerId);
+  if (!box) return;
+  box.innerHTML = '';
+  if (!items || !items.length) {
+    const span = document.createElement('span');
+    span.className = 'small text-muted';
+    span.textContent = emptyText;
+    box.appendChild(span);
+    return;
+  }
+  const csrf = document.querySelector('#malla-area-admin-panel input[name="csrf_token"]')?.value || '';
+  const areaId = document.getElementById('malla-area-admin-panel')?.dataset.areaId || '';
+  const ctx = {
+    anio: document.querySelector('#malla-area-admin-panel input[name="anio"]')?.value || '',
+    grupo_id: document.querySelector('#malla-area-admin-panel input[name="grupo_id"]')?.value || '',
+    gm_id: document.querySelector('#malla-area-admin-panel input[name="gm_id"]')?.value || '',
+    periodo_id: document.querySelector('#malla-area-admin-panel input[name="periodo_id"]')?.value || '',
+    planeacion_count: document.querySelector('#malla-area-admin-panel input[name="planeacion_count"]')?.value || '',
+    competencias_count: document.querySelector('#malla-area-admin-panel input[name="competencias_count"]')?.value || '',
+  };
+  items.forEach(d => {
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = actionUrl;
+    form.className = 'd-inline js-malla-area-form';
+    form.dataset.kind = kind;
+    const fields = {csrf_token: csrf, area_id: areaId, docente_id: d.id, ...ctx};
+    Object.entries(fields).forEach(([k,v]) => {
+      if (v === '' || v === null || typeof v === 'undefined') return;
+      const inp = document.createElement('input');
+      inp.type = 'hidden'; inp.name = k; inp.value = String(v);
+      form.appendChild(inp);
+    });
+    const btn = document.createElement('button');
+    btn.type = 'submit';
+    btn.className = 'btn btn-sm ' + (kind === 'jefe-remove' ? 'btn-outline-danger' : 'btn-outline-secondary') + ' mb-1';
+    btn.textContent = 'Quitar ' + d.nombre;
+    form.appendChild(btn);
+    box.appendChild(form);
+  });
+}
+
+function _mallaAllDocentes() {
+  const raw = document.getElementById('mallaDocentesData');
+  if (raw) {
+    try { return JSON.parse(raw.textContent || '[]'); } catch (e) { /* fallback abajo */ }
+  }
+  const sel = document.getElementById('docenteAreaSelect') || document.getElementById('jefeAreaSelect');
+  if (!sel) return [];
+  const out = [];
+  const seen = new Set();
+  Array.from(sel.options).forEach(o => {
+    if (!o.value || seen.has(o.value)) return;
+    seen.add(o.value);
+    out.push({id: o.value, nombre: o.dataset.nombre || o.textContent, email: o.dataset.email || ''});
+  });
+  return out;
+}
+
+function _syncMallaAreaId(areaId) {
+  if (!areaId) return;
+  const panel = document.getElementById('malla-area-admin-panel');
+  if (panel) panel.dataset.areaId = String(areaId);
+  document.querySelectorAll('#malla-area-admin-panel input[name="area_id"]').forEach(inp => {
+    inp.value = String(areaId);
+    inp.defaultValue = String(areaId); // evita que form.reset() restaure el área anterior
+  });
+}
+
+function _applyMallaAreaState(data) {
+  if (data && data.area_id) _syncMallaAreaId(data.area_id);
+  const all = _mallaAllDocentes();
+  const jefes = (data && data.jefes) || [];
+  const docentes = (data && data.docentes) || [];
+  const jefeIds = new Set(jefes.map(d => String(d.id)));
+  const docenteIds = new Set(docentes.map(d => String(d.id)));
+  _renderMallaAreaList('jefesAreaList', jefes, 'Sin jefe asignado.', '{{ url_for("malla.quitar_jefe_area") }}', 'jefe-remove');
+  _renderMallaAreaList('docentesAreaList', docentes, 'Sin docentes vinculados al área.', '{{ url_for("malla.quitar_docente_area") }}', 'docente-remove');
+  _syncMallaSelect('jefeAreaSelect', all, jefeIds, 'Seleccionar docente jefe de área...');
+  _syncMallaSelect('docenteAreaSelect', all, docenteIds, 'Seleccionar docente del área...');
+}
+
+async function _submitMallaAreaFormAjax(form) {
+  const panel = document.getElementById('malla-area-admin-panel');
+  if (!panel) return false;
+  const fd = new FormData(form);
+  const csrf = fd.get('csrf_token') || document.querySelector('#malla-area-admin-panel input[name="csrf_token"]')?.value || '';
+  const btn = form.querySelector('button[type="submit"]');
+  if (btn) btn.disabled = true;
+  try {
+    const resp = await fetch(form.action, {
+      method: 'POST',
+      body: fd,
+      headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRFToken': csrf, 'Accept': 'application/json' },
+      credentials: 'same-origin'
+    });
+    const ct = (resp.headers.get('content-type') || '').toLowerCase();
+    if (!ct.includes('application/json')) {
+      _mallaAreaMsg('No se pudo guardar (sesión/CSRF). Recarga la página e intenta de nuevo.', false);
+      return true;
+    }
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) {
+      _mallaAreaMsg((data && data.message) || 'No se pudo completar la acción.', false);
+      if (data && Array.isArray(data.jefes) && Array.isArray(data.docentes)) _applyMallaAreaState(data);
+      return true;
+    }
+    _applyMallaAreaState(data);
+    _mallaAreaMsg(data.message || 'Cambio guardado.', true);
+    form.reset();
+    return true;
+  } catch (e) {
+    _mallaAreaMsg('Error de red al guardar. Intenta de nuevo.', false);
+    return true;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+document.addEventListener('submit', function(ev) {
+  const form = ev.target;
+  if (!form || !form.classList || !form.classList.contains('js-malla-area-form')) return;
+  if (!window.fetch) return;
+  ev.preventDefault();
+  _submitMallaAreaFormAjax(form);
+});
+
+async function _cambiarAreaAdminAjax(select) {
+  const form = document.getElementById('mallaAreaSelectForm');
+  if (!form || !select) return;
+  const base = select.dataset.estadoBase;
+  const areaId = select.value;
+  if (!base || !areaId || !window.fetch) { form.submit(); return; }
+  try {
+    const resp = await fetch(base + encodeURIComponent(areaId), {
+      method: 'GET',
+      headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+      credentials: 'same-origin'
+    });
+    const ct = (resp.headers.get('content-type') || '').toLowerCase();
+    if (!ct.includes('application/json')) { form.submit(); return; }
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) { form.submit(); return; }
+    _applyMallaAreaState(data);
+    _mallaAreaMsg('Área cargada: mostrando jefes y docentes del área seleccionada.', true);
+    const url = new URL(window.location.href);
+    url.searchParams.set('area_admin_id', String(areaId));
+    window.history.replaceState({}, '', url);
+  } catch (e) {
+    form.submit(); // fallback navegación normal
+  }
+}
+
+document.addEventListener('change', function(ev) {
+  const sel = ev.target;
+  if (!sel || sel.id !== 'areaAdminSelect') return;
+  _cambiarAreaAdminAjax(sel);
+});
+
+function agregarFilaControl() {
+  const tbody = document.getElementById('controlRows');
+  const idx = tbody.querySelectorAll('tr').length;
+  const tr = document.createElement('tr');
+  tr.innerHTML = `
+    <td><input type="hidden" name="control_index" value="${idx}"><input type="date" class="form-control form-control-sm" name="control[${idx}][fecha]"></td>
+    <td><input type="text" class="form-control form-control-sm" name="control[${idx}][cambios]"></td>
+    <td><input type="text" class="form-control form-control-sm" name="control[${idx}][responsables]"></td>
+    <td><input type="text" class="form-control form-control-sm" name="control[${idx}][revisaron]"></td>
+    <td><input type="text" class="form-control form-control-sm" name="control[${idx}][aprobaron]"></td>
+  `;
+  tbody.appendChild(tr);
+}
+
+function quitarFilaControl() {
+  const tbody = document.getElementById('controlRows');
+  const filas = tbody.querySelectorAll('tr');
+  if (filas.length <= 1) return; // mantener al menos una fila base
+  filas[filas.length - 1].remove();
+}
+
+// Expansión cómoda de textarea (overlay) sin romper layout de tabla.
+let _mallaTaOverlay = null;
+let _mallaTaSource = null;
+let _mallaTaReposition = null;
+
+function _cerrarTextareaExpandido(restaurarFoco = false) {
+  if (!_mallaTaOverlay || !_mallaTaSource) return;
+  const ta = _mallaTaSource;
+  const ov = _mallaTaOverlay;
+  if (!ta.readOnly && !ta.disabled) {
+    ta.value = ov.value;
+  }
+  ta.classList.remove('malla-ta-source-active');
+  ov.remove();
+  if (_mallaTaReposition) {
+    window.removeEventListener('resize', _mallaTaReposition);
+    window.removeEventListener('scroll', _mallaTaReposition, true);
+  }
+  _mallaTaOverlay = null;
+  _mallaTaSource = null;
+  _mallaTaReposition = null;
+  if (restaurarFoco) ta.focus({ preventScroll: true });
+}
+
+function _expandirTextarea(ta) {
+  if (_mallaTaSource === ta) return;
+  if (_mallaTaOverlay) _cerrarTextareaExpandido(false);
+
+  const r = ta.getBoundingClientRect();
+  const ov = document.createElement('textarea');
+  ov.className = 'malla-textarea-overlay form-control';
+  ov.value = ta.value;
+  ov.readOnly = !!ta.readOnly || !!ta.disabled;
+  ov.placeholder = ta.placeholder || '';
+
+  const maxW = Math.min(window.innerWidth - 24, Math.max(r.width + 120, 420));
+  const width = Math.max(r.width, Math.min(maxW, 760));
+  const maxH = Math.min(window.innerHeight - 24, 520);
+  const height = Math.max(r.height + 80, Math.min(maxH, 320));
+  let left = r.left;
+  let top = r.top;
+  if (left + width > window.innerWidth - 12) left = Math.max(12, window.innerWidth - width - 12);
+  if (top + height > window.innerHeight - 12) top = Math.max(12, window.innerHeight - height - 12);
+
+  ov.style.left = left + 'px';
+  ov.style.top = top + 'px';
+  ov.style.width = width + 'px';
+  ov.style.height = height + 'px';
+
+  ov.addEventListener('input', () => {
+    if (!ta.readOnly && !ta.disabled) ta.value = ov.value;
+  });
+  ov.addEventListener('blur', () => {
+    // cierre diferido para permitir click interno
+    setTimeout(() => {
+      if (_mallaTaOverlay === ov && document.activeElement !== ov) _cerrarTextareaExpandido(false);
+    }, 0);
+  });
+  ov.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      _cerrarTextareaExpandido(true);
+    }
+  });
+
+  document.body.appendChild(ov);
+  ta.classList.add('malla-ta-source-active');
+  _mallaTaOverlay = ov;
+  _mallaTaSource = ta;
+  _mallaTaReposition = () => {
+    if (!_mallaTaOverlay || !_mallaTaSource) return;
+    const rr = _mallaTaSource.getBoundingClientRect();
+    // solo recolocar si no fue redimensionado manualmente por el usuario
+    if (!ov.dataset.userResized) {
+      let l = rr.left;
+      let t = rr.top;
+      const w = ov.offsetWidth;
+      const h = ov.offsetHeight;
+      if (l + w > window.innerWidth - 12) l = Math.max(12, window.innerWidth - w - 12);
+      if (t + h > window.innerHeight - 12) t = Math.max(12, window.innerHeight - h - 12);
+      ov.style.left = l + 'px';
+      ov.style.top = t + 'px';
+    }
+  };
+  ov.addEventListener('mousedown', (e) => {
+    // marcar si el usuario inicia resize desde borde
+    const edge = 16;
+    if (e.offsetX > ov.clientWidth - edge || e.offsetY > ov.clientHeight - edge) ov.dataset.userResized = '1';
+  });
+  window.addEventListener('resize', _mallaTaReposition);
+  window.addEventListener('scroll', _mallaTaReposition, true);
+  ov.focus({ preventScroll: true });
+  const end = ov.value.length;
+  ov.setSelectionRange(end, end);
+}
+
+function initMallaTextareaExpand() {
+  const selector = 'table.malla-ref textarea, textarea[name^="rows["]';
+  document.querySelectorAll(selector).forEach((ta) => {
+    if (ta.dataset.mallaExpandInit === '1') return;
+    ta.dataset.mallaExpandInit = '1';
+    ta.addEventListener('focus', () => _expandirTextarea(ta));
+    ta.addEventListener('click', () => _expandirTextarea(ta));
+  });
+}
+
+</script>
+{% endblock %}
+{% endblock %}
+{% endblock %}

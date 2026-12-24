@@ -20,7 +20,8 @@
                 {% if escudo_pdf_src %}
                 <img src="{{ escudo_pdf_src }}" alt="Escudo" style="max-width:78px; max-height:78px; width:auto; height:auto; object-fit:contain; display:block; margin:0 auto;">
                 {% elif colegio and colegio.escudo_path %}
-                <img src="{{ url_for('static', filename=colegio.escudo_path, _external=True) }}" alt="Escudo" style="max-width:78px; max-height:78px; width:auto; height:auto; object-fit:contain; display:block; margin:0 auto;">
+                {% set _ep = colegio.escudo_path %}
+                <img src="{{ _ep if _ep.startswith('http://') or _ep.startswith('https://') else url_for('static', filename=_ep, _external=True) }}" alt="Escudo" style="max-width:78px; max-height:78px; width:auto; height:auto; object-fit:contain; display:block; margin:0 auto;">
                 {% else %}
                 <div style="border: 1px solid #000; padding: 8px 5px; display: inline-block; font-size: 9px; line-height: 1.2;">ESCUDO<br>INSTITUCIÓN</div>
                 {% endif %}

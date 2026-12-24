@@ -83,6 +83,7 @@ def create_app():
         from app.routes.portero_routes import portero_bp
         from app.routes.piar_routes import piar_bp
         from app.routes.psicologo_routes import psicologo_bp
+        from app.routes.malla_routes import malla_bp
 
         # ✅ IMPORTACIÓN CRÍTICA: Debe coincidir con estudiantes_routes.py
         from .routes.estudiantes_routes import estudiante_bp
@@ -115,6 +116,7 @@ def create_app():
     app.register_blueprint(portero_bp)
     app.register_blueprint(piar_bp)
     app.register_blueprint(psicologo_bp)
+    app.register_blueprint(malla_bp)
 
     # ✅ NUEVO: Registro del blueprint de alertas
     app.register_blueprint(alertas_bp)
@@ -235,14 +237,19 @@ def create_app():
                 colegio = None
 
         escudo_url = None
-        if colegio and getattr(colegio, "escudo_path", None):
+        path = getattr(colegio, "escudo_path", None) if colegio else None
+        if path:
             try:
-                static_folder = app.static_folder or os.path.join(os.path.dirname(__file__), "..", "static")
-                abs_static = os.path.abspath(static_folder)
-                abs_p = os.path.abspath(os.path.join(abs_static, colegio.escudo_path))
-                if abs_p.startswith(abs_static + os.sep) and os.path.exists(abs_p):
-                    v = int(os.path.getmtime(abs_p))
-                    escudo_url = url_for("static", filename=colegio.escudo_path, v=v)
+                # Soporta URL pública (Supabase Storage) y rutas locales legacy en static/
+                if path.startswith("http://") or path.startswith("https://"):
+                    escudo_url = path
+                else:
+                    static_folder = app.static_folder or os.path.join(os.path.dirname(__file__), "..", "static")
+                    abs_static = os.path.abspath(static_folder)
+                    abs_p = os.path.abspath(os.path.join(abs_static, path))
+                    if abs_p.startswith(abs_static + os.sep) and os.path.exists(abs_p):
+                        v = int(os.path.getmtime(abs_p))
+                        escudo_url = url_for("static", filename=path, v=v)
             except Exception:
                 escudo_url = None
 

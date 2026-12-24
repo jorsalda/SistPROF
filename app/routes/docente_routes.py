@@ -2040,16 +2040,11 @@ def imprimir_permiso_docente(id):
     firma_rect = f"{rect_nom} {rect_seg_nom} {rect_ape} {rect_seg_ape}".strip() or "Rector (a)"
 
     colegio = getattr(permiso, 'colegio', None) or getattr(d, 'colegio', None) or Colegio.query.get(getattr(d, 'colegio_id', None))
-    escudo_pdf_src = None
-    if colegio and getattr(colegio, 'escudo_path', None):
-        try:
-            from app.routes.colegio_routes import _escudo_abs_path
-            abs_p = _escudo_abs_path(colegio.escudo_path)
-            if abs_p and os.path.exists(abs_p):
-                from pathlib import Path
-                escudo_pdf_src = Path(abs_p).as_uri()
-        except Exception:
-            escudo_pdf_src = None
+    try:
+        from app.routes.colegio_routes import _escudo_pdf_src
+        escudo_pdf_src = _escudo_pdf_src(colegio)
+    except Exception:
+        escudo_pdf_src = None
 
     return render_template(
         "docentes/planilla_permiso_pdf.html",
@@ -2668,12 +2663,16 @@ from flask import make_response
 @login_required
 def observador_pdf(estudiante_id):
     """Genera PDF oficial del observador usando WeasyPrint"""
-    if current_user.rol not in ['docente', 'secretaria', 'coordinador', 'admin_colegio']:
+    if current_user.rol not in ['docente', 'secretaria', 'coordinador', 'admin_colegio', 'acudiente']:
         abort(403)
 
     estudiante = Estudiante.query.get_or_404(estudiante_id)
     if estudiante.colegio_id != current_user.colegio_id:
         abort(403)
+    if current_user.rol == 'acudiente':
+        from app.services.acudiente_service import AcudienteService
+        if not AcudienteService().verificar_pertenencia(current_user.id, estudiante_id):
+            abort(403)
 
     novedad_ref_id = request.args.get('novedad_id', type=int)
     if novedad_ref_id:
@@ -2778,16 +2777,11 @@ def observador_pdf(estudiante_id):
             acciones = buscar_y_extraer("ACCIONES:", cortes_comunes)
 
     # 6. Renderizar
-    escudo_pdf_src = None
-    if colegio and getattr(colegio, 'escudo_path', None):
-        try:
-            from app.routes.colegio_routes import _escudo_abs_path
-            abs_p = _escudo_abs_path(colegio.escudo_path)
-            if abs_p and os.path.exists(abs_p):
-                from pathlib import Path
-                escudo_pdf_src = Path(abs_p).as_uri()
-        except Exception:
-            escudo_pdf_src = None
+    try:
+        from app.routes.colegio_routes import _escudo_pdf_src
+        escudo_pdf_src = _escudo_pdf_src(colegio)
+    except Exception:
+        escudo_pdf_src = None
 
     html_content = render_template(
         "pdf/observacion_pdf.html",

@@ -102,6 +102,11 @@
                 </a>
             </li>
             <li class="menu-item">
+                <a href="{{ url_for('malla.index') }}" class="menu-link {% if request.endpoint and request.endpoint.startswith('malla.') %}active{% endif %}">
+                    <i class="bi bi-table"></i> Malla Curricular
+                </a>
+            </li>
+            <li class="menu-item">
                 <a href="{{ url_for('piar.lista') }}" class="menu-link {% if request.endpoint and request.endpoint.startswith('piar.') %}active{% endif %}">
                     <i class="bi bi-file-earmark-medical-fill"></i> PIAR
                 </a>

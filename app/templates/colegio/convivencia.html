@@ -41,8 +41,11 @@
                     <table class="planilla-table" style="margin-bottom: 0;">
                         <tr>
                             <td rowspan="2" class="header-logo" style="vertical-align:middle; height:95px;">
-                                {% if colegio_actual and colegio_actual.escudo_path %}
-                                <img src="{{ url_for('static', filename=colegio_actual.escudo_path) }}" alt="Escudo institucional" style="max-width:78px; max-height:78px; width:auto; height:auto; object-fit:contain; display:block; margin:0 auto;">
+                                {% if colegio_escudo_url %}
+                                <img src="{{ colegio_escudo_url }}" alt="Escudo institucional" style="max-width:78px; max-height:78px; width:auto; height:auto; object-fit:contain; display:block; margin:0 auto;">
+                                {% elif colegio_actual and colegio_actual.escudo_path %}
+                                {% set _ep = colegio_actual.escudo_path %}
+                                <img src="{{ _ep if _ep.startswith('http://') or _ep.startswith('https://') else url_for('static', filename=_ep) }}" alt="Escudo institucional" style="max-width:78px; max-height:78px; width:auto; height:auto; object-fit:contain; display:block; margin:0 auto;">
                                 {% else %}
                                 <div style="border: 1px solid #000; padding: 8px 6px; display: inline-block; font-size: 10px; line-height: 1.2;">ESCUDO<br>INSTITUCIÓN</div>
                                 {% endif %}

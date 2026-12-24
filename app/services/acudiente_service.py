@@ -1,6 +1,7 @@
 from app.extensions import db
-from sqlalchemy import func, desc
+from sqlalchemy import func, desc, or_
 from datetime import datetime, date
+import json
 
 # Importaciones de modelos
 from app.models.usuario import Usuario
@@ -25,10 +26,17 @@ class AcudienteService:
         if not acudiente:
             return []
 
-        estudiantes = db.session.query(Estudiante). \
-            join(EstudianteAcudiente, EstudianteAcudiente.estudiante_id == Estudiante.id). \
-            filter(EstudianteAcudiente.acudiente_id == acudiente.id). \
-            all()
+        # Incluye estudiantes donde el acudiente es principal y/o está en la tabla pivote (sin duplicados).
+        estudiantes = Estudiante.query.filter(
+            or_(
+                Estudiante.acudiente_principal_id == acudiente.id,
+                Estudiante.id.in_(
+                    db.session.query(EstudianteAcudiente.estudiante_id).filter_by(
+                        acudiente_id=acudiente.id
+                    )
+                )
+            )
+        ).distinct().all()
 
         result = []
         for est in estudiantes:
@@ -62,7 +70,14 @@ class AcudienteService:
             estudiante_id=estudiante_id,
             acudiente_id=acudiente.id
         ).first()
-        return relacion is not None
+        if relacion is not None:
+            return True
+        # También válido si el acudiente es el principal del estudiante.
+        estudiante = Estudiante.query.filter_by(
+            id=estudiante_id,
+            acudiente_principal_id=acudiente.id
+        ).first()
+        return estudiante is not None
 
     def get_estudiante_info(self, estudiante_id):
         estudiante = Estudiante.query.get(estudiante_id)
@@ -189,6 +204,7 @@ class AcudienteService:
             gravedad_val = n.gravedad.value if hasattr(n.gravedad, 'value') else str(n.gravedad)
             result.append({
                 'id': n.id,
+                'estudiante_id': n.estudiante_id,
                 'tipo_novedad': tipo_val,
                 'informe': n.informe,
                 'fecha': n.fecha.strftime('%Y-%m-%d'),
@@ -202,6 +218,34 @@ class AcudienteService:
         """Obtener citaciones del estudiante"""
         from app.models.citacion_acudiente import CitacionAcudiente
 
+        def _observacion_legible(citacion):
+            raw = (getattr(citacion, 'observaciones', None) or '').strip()
+            if not raw:
+                return 'Sin observaciones'
+            pref = 'FORMATO_CITACION_JSON:'
+            if raw.startswith(pref):
+                try:
+                    payload = json.loads(raw[len(pref):])
+                    if isinstance(payload, dict):
+                        desc = (payload.get('descripcion') or '').strip()
+                        if desc:
+                            return desc
+                        # Fallback legible si no hay descripcion
+                        partes = []
+                        estudiante = (payload.get('estudiante_nombre') or '').strip()
+                        fecha = (payload.get('fecha_cita') or '').strip()
+                        if estudiante:
+                            partes.append(f"Estudiante: {estudiante}")
+                        if fecha:
+                            partes.append(f"Fecha: {fecha}")
+                        if partes:
+                            return ' | '.join(partes)
+                    return 'Sin observaciones'
+                except Exception:
+                    # Si el JSON está dañado, no exponer JSON crudo
+                    return 'Sin observaciones'
+            return raw
+
         citaciones = CitacionAcudiente.query. \
             filter(CitacionAcudiente.estudiante_id == estudiante_id). \
             order_by(desc(CitacionAcudiente.fecha_citacion)).all()
@@ -210,9 +254,10 @@ class AcudienteService:
         for c in citaciones:
             result.append({
                 'id': c.id,
+                'estudiante_id': c.estudiante_id,
                 'motivo': c.motivo,
                 'fecha_citacion': c.fecha_citacion.strftime('%Y-%m-%d %H:%M') if c.fecha_citacion else 'Sin fecha',
-                'observaciones': getattr(c, 'observaciones', 'Sin observaciones'),
+                'observaciones': _observacion_legible(c),
                 'estado': c.estado
             })
 
@@ -241,6 +286,7 @@ class AcudienteService:
             gravedad_val = n.gravedad.value if hasattr(n.gravedad, 'value') else str(n.gravedad)
             result.append({
                 'id': n.id,
+                'estudiante_id': n.estudiante_id,
                 'estudiante_nombre': estudiantes.get(n.estudiante_id, 'Desconocido'),
                 'tipo_novedad': tipo_val,
                 'informe': n.informe,

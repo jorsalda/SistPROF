@@ -63,11 +63,18 @@ def _construir_html_citacion(*, citacion, colegio, estudiante, acudiente, payloa
 
 
 def _escudo_pdf_src(colegio):
-    if not colegio or not getattr(colegio, 'escudo_path', None):
+    path = getattr(colegio, 'escudo_path', None) if colegio else None
+    if not path:
         return None
-    escudo_abs = os.path.join(current_app.static_folder, colegio.escudo_path)
-    if os.path.exists(escudo_abs):
-        return Path(escudo_abs).resolve().as_uri()
+    # URL pública (Supabase Storage) o ruta local legacy
+    if str(path).startswith(("http://", "https://")):
+        return path
+    try:
+        escudo_abs = os.path.join(current_app.static_folder, path)
+        if os.path.exists(escudo_abs):
+            return Path(escudo_abs).resolve().as_uri()
+    except Exception:
+        return None
     return None
 
 
