@@ -158,18 +158,9 @@ def asignaciones_visibles(user, colegio_id, anio=None):
     doc = get_docente_actual(user)
     if not doc:
         return []
-    materia_ids_jefe = jefe_area_ids(user)
-    materia_ids_miembro = miembro_area_ids(user)
-    materia_ids = list(set(materia_ids_jefe + materia_ids_miembro))
-    docente_ids = {doc.id}
-    if materia_ids:
-        docente_ids.update(_docentes_ids_por_materias(materia_ids, colegio_id))
-
-    q = base.filter(GrupoMateria.docente_id.in_(list(docente_ids)))
-    # Jefe de área curricular (materia): ve asignaciones de esa materia en el colegio.
-    if materia_ids_jefe:
-        q = base.filter((GrupoMateria.docente_id.in_(list(docente_ids))) | (GrupoMateria.materia_id.in_(list(materia_ids_jefe))))
-    return q.order_by(Grupo.grado, Grupo.nombre, GrupoMateria.id).all()
+    return base.filter(GrupoMateria.docente_id == doc.id).order_by(
+        Grupo.grado, Grupo.nombre, GrupoMateria.id
+    ).all()
 
 
 def periodos_colegio(colegio_id, anio=None):
@@ -496,11 +487,6 @@ def fila_vacia(planeacion_count=4, competencias_count=1):
     except Exception:
         planeacion_count = 4
     planeacion_count = max(0, min(16, planeacion_count))
-    try:
-        competencias_count = int(competencias_count)
-    except Exception:
-        competencias_count = 1
-    competencias_count = max(1, min(10, competencias_count))
     try:
         competencias_count = int(competencias_count)
     except Exception:
