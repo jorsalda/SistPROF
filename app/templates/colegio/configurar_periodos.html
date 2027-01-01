@@ -68,12 +68,19 @@
                             <small>{{ p.fecha_inicio.strftime('%d/%m') if p.fecha_inicio else '-' }} - {{ p.fecha_fin.strftime('%d/%m/%Y') if p.fecha_fin else '-' }}</small>
                         </td>
                         <td class="text-center">
-                            <form method="POST" action="{{ url_for('colegio.eliminar_periodo', id=p.id) }}" 
-                                  onsubmit="return confirm('¿Eliminar este periodo? Esta acción no se puede deshacer.')">
-                                <button type="submit" class="btn btn-sm btn-outline-danger" title="Eliminar">
-                                    <i class="bi bi-trash"></i>
+                            <div class="d-inline-flex gap-1">
+                                <button type="button" class="btn btn-sm btn-outline-primary" title="Editar fechas"
+                                        data-bs-toggle="modal" data-bs-target="#modalEditarPeriodo{{ p.id }}">
+                                    <i class="bi bi-pencil-square"></i>
                                 </button>
-                            </form>
+                                <form method="POST" action="{{ url_for('colegio.eliminar_periodo', id=p.id) }}" 
+                                      onsubmit="return confirm('¿Eliminar este periodo? Esta acción no se puede deshacer.')">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm btn-outline-danger" title="Eliminar">
+                                        <i class="bi bi-trash"></i>
+                                    </button>
+                                </form>
+                            </div>
                         </td>
                     </tr>
                     {% else %}
@@ -89,4 +96,34 @@
         </div>
     </div>
 </div>
+
+{% for p in periodos %}
+<div class="modal fade" id="modalEditarPeriodo{{ p.id }}" tabindex="-1" aria-labelledby="modalEditarPeriodoLabel{{ p.id }}" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="true">
+    <div class="modal-dialog">
+        <div class="modal-content text-start">
+            <form method="POST" action="{{ url_for('colegio.editar_periodo', id=p.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="modalEditarPeriodoLabel{{ p.id }}">Editar fechas: {{ p.nombre }}</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold">Fecha inicio</label>
+                        <input type="date" name="fecha_inicio" class="form-control" value="{{ p.fecha_inicio.strftime('%Y-%m-%d') if p.fecha_inicio else '' }}" required>
+                    </div>
+                    <div class="mb-0">
+                        <label class="form-label small fw-bold">Fecha fin</label>
+                        <input type="date" name="fecha_fin" class="form-control" value="{{ p.fecha_fin.strftime('%Y-%m-%d') if p.fecha_fin else '' }}" required>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary">Guardar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endfor %}
 {% endblock %}

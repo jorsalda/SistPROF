@@ -171,7 +171,7 @@ def periodos_colegio(colegio_id, anio=None):
 
 
 def asegurar_periodo_siguiente(colegio_id, anio, periodo_actual=None, max_periodos=5):
-    """Devuelve el siguiente periodo existente; si no existe y hay cupo, lo crea (sin migraciones)."""
+    """Devuelve el siguiente periodo existente para el año/colegio. No crea periodos."""
     periodos = periodos_colegio(colegio_id, anio)
     ordenados = sorted(periodos, key=lambda x: ((x.orden or 0), x.id))
     if periodo_actual:
@@ -192,23 +192,7 @@ def asegurar_periodo_siguiente(colegio_id, anio, periodo_actual=None, max_period
     if existente:
         return existente, False
 
-    nombres = {
-        1: "Periodo 1",
-        2: "Periodo 2",
-        3: "Periodo 3",
-        4: "Periodo 4",
-        5: "Periodo 5",
-    }
-    nuevo = PeriodoAcademico(
-        nombre=nombres.get(siguiente_orden, f"Periodo {siguiente_orden}"),
-        anio=anio,
-        orden=siguiente_orden,
-        activo=(siguiente_orden == 1),
-        colegio_id=colegio_id,
-    )
-    db.session.add(nuevo)
-    db.session.flush()
-    return nuevo, True
+    return None, False
 
 
 def periodos_por_anio(colegio_id):

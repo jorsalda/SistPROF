@@ -407,7 +407,7 @@ def guardar():
         try:
             siguiente, creado = asegurar_periodo_siguiente(gm.grupo.colegio_id, anio, periodo_actual=periodo, max_periodos=5)
             if not siguiente:
-                flash("Ya se alcanzó el máximo de 5 periodos para este año.", "warning")
+                flash("No hay un siguiente periodo configurado por el administrador para este año.", "warning")
                 return redirect(url_for("malla.index", gm_id=gm.id, grupo_id=gm.grupo_id, periodo_id=periodo.id, anio=anio, planeacion_count=planeacion_count))
             db.session.commit()
             flash(f"{'Se creó' if creado else 'Se abrió'} {siguiente.nombre} para diligenciarlo.", "success")
@@ -499,8 +499,6 @@ def guardar():
         if not siguiente:
             try:
                 siguiente, _creado = asegurar_periodo_siguiente(gm.grupo.colegio_id, anio, periodo_actual=periodo, max_periodos=5)
-                if siguiente:
-                    db.session.commit()
             except Exception:
                 db.session.rollback()
                 siguiente = None
@@ -508,7 +506,7 @@ def guardar():
             flash(f"{periodo.nombre} quedó congelado. Ahora puedes diligenciar {siguiente.nombre} en esta misma página.", "info")
             # No forzar conteos del periodo anterior: el nuevo periodo carga sus propios conteos.
             return redirect(url_for("malla.index", gm_id=gm.id, grupo_id=gm.grupo_id, periodo_id=siguiente.id, anio=anio))
-        flash("No hay un siguiente periodo configurado para este año (máximo 5).", "warning")
+        flash("No hay un siguiente periodo configurado para este año.", "warning")
 
     # Misma página /malla-curricular (sin abrir otra vista)
     return redirect(url_for("malla.index", gm_id=gm.id, grupo_id=gm.grupo_id, periodo_id=periodo.id, anio=anio, planeacion_count=planeacion_count, competencias_count=competencias_count, aplicar_semanas=1, aplicar_competencias=1))

@@ -4198,6 +4198,45 @@ def eliminar_periodo(id):
     return redirect(url_for('colegio.configurar_periodos'))
 
 
+@colegio_bp.route('/editar-periodo/<int:id>', methods=['POST'])
+@login_required
+def editar_periodo(id):
+    """Edita las fechas de un periodo académico."""
+    if not current_user.es_admin_colegio:
+        abort(403)
+
+    from app.models.periodo_academico import PeriodoAcademico
+
+    p = PeriodoAcademico.query.filter_by(
+        id=id,
+        colegio_id=current_user.colegio_id
+    ).first_or_404()
+
+    fecha_inicio_raw = (request.form.get('fecha_inicio') or '').strip()
+    fecha_fin_raw = (request.form.get('fecha_fin') or '').strip()
+
+    if not fecha_inicio_raw or not fecha_fin_raw:
+        flash("Debe diligenciar fecha de inicio y fecha de fin.", "danger")
+        return redirect(url_for('colegio.configurar_periodos'))
+
+    try:
+        fecha_inicio = datetime.strptime(fecha_inicio_raw, '%Y-%m-%d').date()
+        fecha_fin = datetime.strptime(fecha_fin_raw, '%Y-%m-%d').date()
+    except ValueError:
+        flash("Formato de fecha inválido. Use AAAA-MM-DD.", "danger")
+        return redirect(url_for('colegio.configurar_periodos'))
+
+    if fecha_inicio > fecha_fin:
+        flash("La fecha de inicio no puede ser mayor que la fecha de fin.", "danger")
+        return redirect(url_for('colegio.configurar_periodos'))
+
+    p.fecha_inicio = fecha_inicio
+    p.fecha_fin = fecha_fin
+    db.session.commit()
+    flash('Fechas del periodo actualizadas correctamente', 'success')
+    return redirect(url_for('colegio.configurar_periodos'))
+
+
 # ==========================================================
 # GESTIÓN DE PERIODOS ACADÉMICOS (EXCLUSIVO: HABILITACIÓN DE EDICIÓN)
 # El Rector SOLO abre/cierra ventanas de edición. NO crea periodos.
